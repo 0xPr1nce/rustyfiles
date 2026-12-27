@@ -196,6 +196,21 @@ fn tidy_spans(spans: Vec<Span>) -> Vec<Span> {
     out
 }
 
+/// A paragraph of code as its text: white space at the start of a line means something there.
+fn spans_code(spans: &[Span]) -> String {
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    text.trim_end().to_string()
+}
+
+/// The empty lines at the end of a block of code say nothing.
+fn trim_code(blocks: &mut [Block]) {
+    for b in blocks {
+        if let Block::Code(c) = b {
+            c.truncate(c.trim_end().len());
+        }
+    }
+}
+
 fn spans_blank(spans: &[Span]) -> bool {
     spans.iter().all(|s| s.text.trim().is_empty())
 }
@@ -1176,6 +1191,7 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     let body = doc.descendants().find(|n| is_el(*n, "body")).context("the document has no body")?;
     let mut blocks = Vec::new();
     docx_body(body, &mut blocks, &mut cx);
+    trim_code(&mut blocks);
     // what the model does not hold
     if let Some(f) = zip_text(&mut cx.zip, "word/footnotes.xml") {
         if let Ok(d) = xml(&f) {
@@ -1290,6 +1306,8 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     let mut spans = Vec::new();
     let mut images = Vec::new();
     docx_runs(p, &Style::default(), &mut spans, &mut images, cx);
+    // (a line of code keeps its indent, and an empty one between two others its place)
+    let code_line = spans_code(&spans);
     let spans = tidy_spans(merge_spans(spans));
     // the paragraph's text, then its pictures
     let list_info = num_id.filter(|id| id != "0").map(|id| {
@@ -1333,20 +1351,22 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     }
     close_lists(lists, 0, out);
     if spans_blank(&spans) {
+        if let (true, true, Some(Block::Code(prev))) = (code_style, images.is_empty(), out.last_mut()) {
+            prev.push('\n');
+        }
         out.extend(images.into_iter().map(Block::Image));
         return;
     }
     if let Some(level) = heading {
         out.push(Block::Heading(level.clamp(1, 6), spans));
     } else if code_style {
-        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         // (consecutive code paragraphs are one block)
         match out.last_mut() {
             Some(Block::Code(prev)) => {
                 prev.push('\n');
-                prev.push_str(&text);
+                prev.push_str(&code_line);
             }
-            _ => out.push(Block::Code(text)),
+            _ => out.push(Block::Code(code_line)),
         }
     } else if quote_style {
         out.push(Block::Quote(vec![Block::Para(spans)]));
@@ -1647,6 +1667,7 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
     let body = doc.descendants().find(|n| is_el(*n, "text")).context("the document has no text")?;
     let mut blocks = Vec::new();
     odt_blocks(body, &mut blocks, None, &mut cx);
+    trim_code(&mut blocks);
     let title = zip_text(&mut cx.zip, "meta.xml").and_then(|t| xml(&t).ok().and_then(|d| d.descendants().find(|n| is_el(*n, "title")).and_then(|n| n.text().map(|s| s.trim().to_string())))).unwrap_or_default();
     Ok(Document { title, blocks, landscape, notes: cx.lost.into_notes() })
 }
@@ -1668,21 +1689,23 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                 let mut spans = Vec::new();
                 let mut images = Vec::new();
                 odt_inline(n, &Style::default(), &mut spans, &mut images, cx);
+                let code_line = spans_code(&spans);
                 let spans = tidy_spans(spans);
                 let code = attr(n, "style-name").is_some_and(|s| cx.code_styles.iter().any(|c| c == s));
                 if !spans_blank(&spans) {
                     if code {
-                        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
                         match out.last_mut() {
                             Some(Block::Code(prev)) => {
                                 prev.push('\n');
-                                prev.push_str(&text);
+                                prev.push_str(&code_line);
                             }
-                            _ => out.push(Block::Code(text)),
+                            _ => out.push(Block::Code(code_line)),
                         }
                     } else {
                         out.push(Block::Para(spans));
                     }
+                } else if let (true, true, Some(Block::Code(prev))) = (code, images.is_empty(), out.last_mut()) {
+                    prev.push('\n');
                 }
                 out.extend(images.into_iter().map(Block::Image));
             }

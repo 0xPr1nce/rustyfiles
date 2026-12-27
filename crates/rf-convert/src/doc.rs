@@ -302,6 +302,21 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_its_indent_and_empty_lines_through_a_word_and_an_odt_file() {
+        use std::io::Write as _;
+        let code = "fn a() {\n    one();\n\n        two();\n}";
+        let doc = Document { blocks: vec![Block::Code(code.into()), Block::Para(vec![Span::plain("end")])], ..Document::default() };
+        let bytes = write_document(&doc, DocFormat::Docx, &mut Vec::new()).unwrap();
+        let back = crate::doc_read::docx(&bytes).unwrap();
+        assert!(matches!(&back.blocks[0], Block::Code(c) if c == code), "{:?}", back.blocks);
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:s=\"s\"><s:style s:name=\"Preformatted_20_Text\" s:family=\"paragraph\"/><o:text><t:p t:style-name=\"Preformatted_20_Text\">if x:</t:p><t:p t:style-name=\"Preformatted_20_Text\"/><t:p t:style-name=\"Preformatted_20_Text\"><t:s t:c=\"4\"/>y()</t:p><t:p t:style-name=\"Preformatted_20_Text\"/><t:p>end</t:p></o:text></o:c>").unwrap();
+        let odt = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&odt.blocks[..], [Block::Code(c), Block::Para(_)] if c == "if x:\n\n    y()"), "{:?}", odt.blocks);
+    }
+
+    #[test]
     fn natural_order_puts_2_before_10() {
         let mut v = vec!["img10.png", "Img2.png", "img1.png", "img02b.png"];
         v.sort_by(|a, b| natural_cmp(a, b));
