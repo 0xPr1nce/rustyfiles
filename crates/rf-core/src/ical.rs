@@ -419,7 +419,8 @@ fn rule(v: &str) -> Option<Rule> {
     let (mut by_day, mut by_month_day, mut by_month, mut by_set_pos) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut unread = false;
     for part in v.split(';') {
-        let (k, val) = part.split_once('=')?;
+        // (some calendars close a rule with a ";", and a part that can't be read is no reason to lose the series)
+        let Some((k, val)) = part.split_once('=') else { continue };
         match k.trim().to_ascii_uppercase().as_str() {
             "FREQ" => {
                 freq = match val.trim().to_ascii_uppercase().as_str() {
@@ -609,6 +610,14 @@ BEGIN:VEVENT\nUID:g\nSUMMARY:Dentist (moved)\nRECURRENCE-ID;VALUE=DATE:20261208\
         assert_eq!(days_of("20261206", "FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,MO", d(2026, 12, 31)), [d(2026, 12, 6), d(2026, 12, 7), d(2026, 12, 20), d(2026, 12, 21)]);
         // a part that is not read: the start's own date each year, not every Monday
         assert_eq!(days_of("20260511", "FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", d(2027, 12, 31)), [d(2026, 5, 11), d(2027, 5, 11)]);
+    }
+
+    #[test]
+    fn a_rule_that_ends_with_a_semicolon_is_still_a_series() {
+        let closed = rule("FREQ=WEEKLY;BYDAY=MO,WE;").expect("a rule");
+        assert_eq!(Some(closed), rule("FREQ=WEEKLY;BYDAY=MO,WE"));
+        assert_eq!(rule(";FREQ=DAILY;;X;COUNT=3").map(|r| (r.freq, r.count)), Some((Freq::Daily, Some(3))));
+        assert_eq!(rule("nonsense;"), None);
     }
 
     #[test]
