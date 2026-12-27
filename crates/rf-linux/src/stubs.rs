@@ -1942,8 +1942,11 @@ pub mod remote {
         if is_sftp(dir_url) { sftp::upload_tree_as(local, dir_url, name) } else { Err(unsupported()) }
     }
     // (as rf-win's remote.rs: an SFTP server tells names apart by case, an FTP server does not)
+    pub fn name_key(dir_url: &str, name: &str) -> String {
+        if is_sftp(dir_url) { name.to_owned() } else { name.to_lowercase() }
+    }
     pub fn same_name(dir_url: &str, a: &str, b: &str) -> bool {
-        if is_sftp(dir_url) { a == b } else { a.to_lowercase() == b.to_lowercase() }
+        name_key(dir_url, a) == name_key(dir_url, b)
     }
     pub fn kept_name(name: &str, is_dir: bool, taken: &dyn Fn(&str) -> bool) -> String {
         let (stem, ext) = match name.rfind('.') {
