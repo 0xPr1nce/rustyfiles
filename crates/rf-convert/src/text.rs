@@ -441,6 +441,8 @@ fn html_to_plain(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
     let mut pre = 0usize;
+    // where the table cell the reader is in began
+    let mut cell: Option<usize> = None;
     let mut skip: Option<String> = None;
     // the lists the reader is in, a numbered one with its next number, and where the last item's mark ended
     let mut lists: Vec<Option<u32>> = Vec::new();
@@ -528,9 +530,25 @@ fn html_to_plain(html: &str) -> String {
             pre = if closing { pre.saturating_sub(1) } else { pre + 1 };
         }
         if name == "td" || name == "th" {
-            if closing {
+            if !closing {
+                cell = Some(out.len());
+                continue;
+            }
+            // (a cell of one paragraph is a cell of its row, as one of bare words; one of more lines keeps them)
+            if let Some(words) = cell.take().and_then(|start| out.get(start..)) {
+                let line = words.trim_end_matches('\n');
+                if !line.contains('\n') {
+                    out.truncate(out.len() - (words.len() - line.len()));
+                }
+            }
+            if !out.ends_with("\n\n") {
                 out.push('\t');
             }
+            continue;
+        }
+        if name == "tr" || name == "table" {
+            cell = None;
+        } else if cell == Some(out.len()) && BLOCKS.contains(&name.as_str()) && !matches!(name.as_str(), "ul" | "ol" | "li") {
             continue;
         }
         if name == "li" && !closing {
@@ -837,6 +855,19 @@ mod tests {
         assert_eq!(html_to_plain("<p>I <3 it, 1<2</p>end"), "I <3 it, 1<2\n\nend\n");
         assert_eq!(html_to_plain("<a title=\"a > b\" href = 'x>y'>link</a>"), "link\n");
         assert_eq!(html_to_plain("<a href=it's>link</a>, <b title=\"open>bold</b>"), "link, bold\n");
+    }
+
+    #[test]
+    fn a_table_with_paragraphs_in_its_cells_keeps_its_rows() {
+        let page = "<table>\n<tr>\n<td>\n<p>Tea</p>\n</td>\n<td><p>3</p></td></tr><tr><td><div>Bun</div></td><td><p>&nbsp;</p></td><td>4<br></td></tr></table>end";
+        assert_eq!(html_to_plain(page), "Tea\t3\nBun\t\t4\n\nend\n");
+        assert_eq!(html_to_plain("<table><tr><td>a<td><tr><td>b</table>d"), "a\nb\n\nd\n", "end tags left out");
+        assert_eq!(html_to_plain("<table><tr><td>a</td><td><ul><li>€</li></ul></td><td>b</td></tr></table>"), "a\n- €\tb\n");
+        // a table that lays out a page: what has lines of its own keeps them
+        let page = "<table><tr><td><p>one</p><p>two</p></td><td><p>three</p></td></tr></table>";
+        assert_eq!(html_to_plain(page), "one\n\ntwo\n\nthree\n");
+        let page = "<table><tr><td><table><tr><td><p>x</p></td><td>y</td></tr></table></td><td><h1>T</h1><p>z</p></td></tr></table>";
+        assert_eq!(html_to_plain(page), "x\ty\n\nT\n\nz\n");
     }
 
     #[test]
