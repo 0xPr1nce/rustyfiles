@@ -2407,8 +2407,10 @@ pub fn compress_with(
                 Part::One(file, _) => {
                     drop(file);
                     let archive_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-                    fs::rename(&part_path, &final_path).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &final_path.display().to_string()))?;
-                    (final_path.clone(), archive_bytes)
+                    // The name chosen before packing may have been taken while the archive was being written.
+                    let path = rename_free(&part_path, dest_archive, true)
+                        .with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &final_path.display().to_string()))?;
+                    (path, archive_bytes)
                 }
                 Part::Split(parts) => {
                     let archive_bytes = parts.len();
@@ -3376,6 +3378,32 @@ mod tests {
 
         let _ = fs::remove_dir_all(root.parent().unwrap());
         let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_name_taken_while_packing_is_left_alone() {
+        let dir = tmp("late-name");
+        let file = dir.join("a.txt");
+        fs::write(&file, vec![7; 256 * 1024]).unwrap();
+        let zip = dir.join("a.zip");
+        fs::write(&zip, b"first").unwrap();
+        let second = dir.join("a (2).zip");
+        let claim = |path: &Path| {
+            if !path.exists() {
+                fs::write(path, b"taken").unwrap();
+            }
+        };
+        let made = compress(&[file], &zip, Format::Zip, 0, &mut |_| claim(&second), &|| false).unwrap();
+        assert_eq!(fs::read(&zip).unwrap(), b"first");
+        assert_eq!(fs::read(&second).unwrap(), b"taken");
+        assert_eq!(made.path, dir.join("a (3).zip"));
+
+        let tar = dir.join("a (3).tar");
+        let converted = convert(&made.path, Format::Tar, 0, &mut |_| claim(&tar), &|| false).unwrap();
+        assert_eq!(fs::read(&tar).unwrap(), b"taken");
+        assert_eq!(converted, dir.join("a (3) (2).tar"));
+        assert_eq!(list(&converted).unwrap()[0].path, "a.txt");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
