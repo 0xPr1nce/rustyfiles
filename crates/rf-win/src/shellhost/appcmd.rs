@@ -299,6 +299,25 @@ pub fn act(code: u16, shell: Shell, ex: &mut Executor, now: Instant, out: &mut d
     d
 }
 
+/// A volume key the keyboard layer took beside Explorer (`dock_hide_volume_popup`): the same step the shell's own keys make, one after
+/// another on a thread of its own. Returns at once.
+pub fn volume_key(action: VolumeAction) {
+    static KEYS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<VolumeAction>>> = std::sync::OnceLock::new();
+    let tx = KEYS.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new().name("rf-volume-keys".into()).spawn(move || {
+            let mut ex = Executor::new();
+            while let Ok(a) = rx.recv() {
+                ex.run(Do::Volume(a), Instant::now(), &mut SystemOutputs);
+            }
+        });
+        worker.map_err(|e| log::warn!("volume keys: the worker did not start: {e}")).ok().map(|_| tx)
+    });
+    if let Some(tx) = tx {
+        let _ = tx.send(action);
+    }
+}
+
 /// Which of the listed media sessions a key goes to when Windows names none as the current one: the first that plays, else the first.
 fn stand_in(playing: &[bool]) -> Option<usize> {
     playing.iter().position(|p| *p).or((!playing.is_empty()).then_some(0))
