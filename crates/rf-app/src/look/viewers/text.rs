@@ -307,6 +307,13 @@ impl TextView {
     }
 }
 
+/// The byte length can rule out a longer line cheaply, but a shorter line with multibyte letters can have more bytes.
+fn remember_width(cols: &std::cell::Cell<usize>, line: &str) {
+    if line.len() > cols.get() {
+        cols.set(cols.get().max(line.chars().count()));
+    }
+}
+
 /// The drawn offset under `at` in a line's text: past its end is [`text_select::END`].
 fn offset_at(layout: &TextLayout, at: Point<Pixels>, len: usize) -> usize {
     let i = layout.index_for_position(at).unwrap_or_else(|i| i);
@@ -538,8 +545,8 @@ impl Render for TextView {
                     if let Some(r) = sel_range.clone() {
                         highlights = text_select::with_selection(highlights, r, sel_bg);
                     }
-                    if !wrap && line.len() > cols.get() {
-                        cols.set(line.chars().count());
+                    if !wrap {
+                        remember_width(&cols, &line);
                     }
                     let targets: Vec<String> = found.iter().map(|r| link_target(&line[r.clone()])).collect();
                     // A line that starts in Hebrew, Arabic or Persian is laid out right to left and stands at the right edge
@@ -705,6 +712,16 @@ mod tests {
         assert_eq!(pick("ğüş https://ü.example/ş — next"), ["https://ü.example/ş"]);
         assert_eq!(link_target("www.a.b"), "https://www.a.b");
         assert_eq!(link_target("http://a.b"), "http://a.b");
+    }
+
+    #[test]
+    fn a_shorter_multibyte_line_keeps_the_longest_line_in_reach() {
+        let cols = std::cell::Cell::new(0);
+        super::remember_width(&cols, &"a".repeat(160));
+        super::remember_width(&cols, &"é".repeat(90));
+        assert_eq!(cols.get(), 160);
+        super::remember_width(&cols, &"é".repeat(210));
+        assert_eq!(cols.get(), 210);
     }
 
     #[test]
