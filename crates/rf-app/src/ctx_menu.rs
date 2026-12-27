@@ -820,22 +820,7 @@ impl FolderView {
         if items.len() == 1 {
             let p = items[0].clone();
             if rf_win::fileactions::is_image(&p) {
-                v.push(Item::action(t!("Masaüstü arka planı yap"), icon(L::Monitor), move |_, _| {
-                    let p = p.clone();
-                    std::thread::spawn(move || {
-                        // A picture inside an archive has no file of its own: Windows was given the path inside the archive, could not
-                        // read it and left a plain colour (the background turned purple and pink). It is
-                        // extracted first, into the app's own folder (not the temp folder, which is cleaned after two days: the
-                        // background must still be there next week).
-                        let Some(real) = wallpaper_file(&p) else {
-                            log::warn!("wallpaper: the picture could not be extracted from its archive");
-                            return;
-                        };
-                        if let Err(e) = rf_win::fileactions::set_wallpaper(&real) {
-                            log::warn!("wallpaper: {e:#}");
-                        }
-                    });
-                }));
+                v.push(background_item(p));
             } else if rf_win::fileactions::is_msi(&p) && !in_archive {
                 // a Windows Installer package: the verbs Windows gives it (it has no "run as administrator"; the installer asks for it
                 // itself), as in Explorer's menu (issue 211)
@@ -3538,6 +3523,26 @@ impl FolderView {
         })
         .detach();
     }
+}
+
+/// "Set as desktop background" for the picture `p`: a file window's row and the desktop's own.
+pub(crate) fn background_item(p: PathBuf) -> Item {
+    Item::action(t!("Masaüstü arka planı yap"), MenuIcon::Lucide(L::Monitor), move |_, _| {
+        let p = p.clone();
+        std::thread::spawn(move || {
+            // A picture inside an archive has no file of its own: Windows was given the path inside the archive, could not
+            // read it and left a plain colour (the background turned purple and pink). It is
+            // extracted first, into the app's own folder (not the temp folder, which is cleaned after two days: the
+            // background must still be there next week).
+            let Some(real) = wallpaper_file(&p) else {
+                log::warn!("wallpaper: the picture could not be extracted from its archive");
+                return;
+            };
+            if let Err(e) = rf_win::fileactions::set_wallpaper(&real) {
+                log::warn!("wallpaper: {e:#}");
+            }
+        });
+    })
 }
 
 /// The file to make the desktop background of `p`: `p` itself, or for a picture inside an archive a copy of it in the app's
