@@ -6,9 +6,9 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 #[cfg(windows)]
-use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IDEFAULTCODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IDEFAULTANSICODEPAGE, LOCALE_IDEFAULTCODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte};
 #[cfg(windows)]
-use windows::core::PCWSTR;
+use windows::core::{BOOL, PCSTR, PCWSTR};
 
 /// The user locale's traditional OEM code page (857 for tr-TR, 437 for en-US). Deliberately
 /// not `GetOEMCP()`: with "Use Unicode UTF-8 for worldwide language support" enabled that is
@@ -87,6 +87,60 @@ fn oem_codepage_for_language(lang: &str) -> u32 {
 fn decode_codepage(raw: &[u8], cp: u32) -> Option<String> {
     let table = oem_cp::code_table::DECODING_TABLE_CP_MAP.get(&(cp as u16))?;
     Some(table.decode_string_lossy(raw))
+}
+
+/// The bytes a ZIP's password may stand for, best first: UTF-8, then the code pages of the user's region. WHY (issue 6662): a ZIP does
+/// not say how its password was turned into bytes. We and many others take UTF-8, but 7-Zip on Windows takes the OEM page and other
+/// programs the ANSI one, so an archive of theirs with a password such as "şifre" or "密码" was called wrong. A password in plain
+/// English letters is the same bytes in all of them, and a page that lacks one of the letters is left out.
+pub(crate) fn password_bytes(password: &str) -> Vec<Vec<u8>> {
+    let mut out = vec![password.as_bytes().to_vec()];
+    if !password.is_ascii() {
+        for cp in password_codepages() {
+            if let Some(b) = encode_codepage(password, cp).filter(|b| !out.contains(b)) {
+                out.push(b);
+            }
+        }
+    }
+    out
+}
+
+/// The user's OEM page and, on Windows, the ANSI one (857 and 1254 for tr-TR; both 936 for zh-CN).
+#[cfg(windows)]
+fn password_codepages() -> Vec<u32> {
+    let mut buf = [0u16; 8];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IDEFAULTANSICODEPAGE, Some(&mut buf)) };
+    let ansi = if n > 1 { String::from_utf16_lossy(&buf[..n as usize - 1]).trim().parse().unwrap_or(0) } else { 0 };
+    let mut out = vec![legacy_oem_codepage()];
+    if ansi != 0 && ansi != 65001 && ansi != out[0] {
+        out.push(ansi);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn password_codepages() -> Vec<u32> {
+    vec![legacy_oem_codepage()]
+}
+
+/// `text` in a code page; `None` when the page lacks one of its characters.
+#[cfg(windows)]
+fn encode_codepage(text: &str, cp: u32) -> Option<Vec<u8>> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut lossy = BOOL(0);
+    let n = unsafe { WideCharToMultiByte(cp, WC_NO_BEST_FIT_CHARS, &wide, None, PCSTR::null(), Some(&mut lossy)) };
+    if n <= 0 || lossy.as_bool() {
+        return None;
+    }
+    let mut out = vec![0u8; n as usize];
+    let n = unsafe { WideCharToMultiByte(cp, WC_NO_BEST_FIT_CHARS, &wide, Some(&mut out), PCSTR::null(), None) };
+    out.truncate(n.max(0) as usize);
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(not(windows))]
+fn encode_codepage(text: &str, cp: u32) -> Option<Vec<u8>> {
+    oem_cp::encode_string_checked(text, oem_cp::code_table::ENCODING_TABLE_CP_MAP.get(&(cp as u16))?)
 }
 
 /// Reads a name in a guessed code page; `None` when its bytes don't fit it.
@@ -206,6 +260,17 @@ fn entry_name<'a>(raw: &[u8], fallback: Cow<'a, str>) -> Cow<'a, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 6662.
+    #[test]
+    fn a_password_is_tried_in_the_code_pages_that_have_its_letters() {
+        assert_eq!(password_bytes("gizli"), [b"gizli".to_vec()], "plain letters are the same everywhere");
+        assert_eq!(password_bytes("şifre测")[0], "şifre测".as_bytes(), "UTF-8 first");
+        assert_eq!(encode_codepage("şifre", 857), Some(vec![0x9F, b'i', b'f', b'r', b'e']));
+        assert_eq!(encode_codepage("şifre", 437), None, "a letter that the page lacks is never replaced by another");
+        #[cfg(windows)]
+        assert_eq!(encode_codepage("密码", 936), Some(vec![0xC3, 0xDC, 0xC2, 0xEB]));
+    }
 
     #[test]
     fn cp857_names() {

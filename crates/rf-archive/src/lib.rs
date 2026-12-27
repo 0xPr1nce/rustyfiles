@@ -1024,13 +1024,16 @@ pub fn check_password(path: &Path, opts: &Options) -> Result<()> {
             own_zip(path, opts).unwrap().verify_password().map_err(own::map_err)
         }
         Kind::Zip => {
-            let Some(pw) = opts.pw() else { return Err(PasswordError::Required.into()) };
+            if opts.pw().is_none() {
+                return Err(PasswordError::Required.into());
+            }
             let mut za = zip::ZipArchive::new(BufReader::new(open_source(path)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
+            let pw = zip_password(&mut za, opts).unwrap_or_default();
             for i in 0..za.len() {
                 if !za.by_index_raw(i).context(crate::tr::tr("Zip girdisi okunamadı"))?.encrypted() {
                     continue;
                 }
-                let mut f = match za.by_index_decrypt(i, pw.as_bytes()) {
+                let mut f = match za.by_index_decrypt(i, &pw) {
                     Ok(f) => f,
                     Err(zip::result::ZipError::InvalidPassword) => return Err(PasswordError::Wrong.into()),
                     Err(e) => return Err(e).context(crate::tr::tr("Zip girdisi okunamadı")),
@@ -1802,7 +1805,8 @@ fn extract_zip(
         }
         total += f.size();
     }
-    let pw = opts.pw().map(|p| p.as_bytes());
+    let pw = zip_password(&mut za, opts);
+    let pw = pw.as_ref().map(|p| p.as_slice());
     if let Some(i) = first_encrypted {
         // Up-front password probe: opening the entry verifies the password check value.
         let Some(pw) = pw else { return Err(PasswordError::Required.into()) };
@@ -1863,7 +1867,30 @@ fn own_entries(a: &rarchive::Archive) -> Vec<ArchiveEntry> {
 /// The ZIP through our own decoder, when it can do all of it (split and spanned sets
 /// included; unsupported methods / encryption go through the zip crate).
 fn own_zip(path: &Path, opts: &Options) -> Option<rarchive::Archive> {
-    rarchive::Archive::open_with_password(path, opts.pw()).ok().filter(|a| a.can_extract())
+    rarchive::Archive::open_with_password(path, opts.pw()).ok().filter(|a| a.can_extract() && !needs_other_bytes(a, path, opts))
+}
+
+/// Whether the password opens this ZIP only in one of the user's code pages (issue 6662). rarchive takes a text and reads it as UTF-8,
+/// so such an archive is left to the `zip` crate, which takes bytes. A password that is wrong either way stays with rarchive.
+fn needs_other_bytes(a: &rarchive::Archive, path: &Path, opts: &Options) -> bool {
+    let Some(pw) = opts.pw().filter(|p| !p.is_ascii()) else { return false };
+    if !a.needs_password() || !matches!(a.verify_password(), Err(rarchive::Error::BadPassword)) {
+        return false;
+    }
+    let za = open_source(path).ok().and_then(|f| zip::ZipArchive::new(BufReader::new(f)).ok());
+    za.is_some_and(|mut za| zip_password(&mut za, opts).is_some_and(|b| b.as_slice() != pw.as_bytes()))
+}
+
+/// The bytes of the password for this ZIP: those that open its first protected file, UTF-8 when none does ([`names::password_bytes`]).
+fn zip_password<R: Read + Seek>(za: &mut zip::ZipArchive<R>, opts: &Options) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    let mut all: Vec<_> = names::password_bytes(opts.pw()?).into_iter().map(zeroize::Zeroizing::new).collect();
+    if all.len() > 1
+        && let Some(i) = (0..za.len()).find(|&i| za.by_index_raw(i).is_ok_and(|f| f.encrypted() && !f.is_dir()))
+        && let Some(right) = all.iter().position(|b| za.by_index_decrypt(i, b).is_ok())
+    {
+        return Some(all.swap_remove(right));
+    }
+    Some(all.swap_remove(0))
 }
 
 /// Opens one zip entry, decrypting when needed; password problems become [`PasswordError`].
@@ -2412,7 +2439,7 @@ fn zip_put<W: Write + Seek>(
     zw: &mut zip::ZipWriter<W>,
     item: &Item,
     level: u32,
-    password: Option<&str>,
+    password: Option<&[u8]>,
     ctx: &mut CompressCtx,
 ) -> Result<()> {
     if (ctx.cancelled)() {
@@ -2424,7 +2451,7 @@ fn zip_put<W: Write + Seek>(
         zw.add_directory(item.name.clone(), opts)?;
     } else {
         if let Some(pw) = password {
-            let opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
+            let opts = opts.with_aes_encryption_bytes(zip::AesMode::Aes256, pw);
             zw.start_file(item.name.clone(), opts)?;
         } else {
             zw.start_file(item.name.clone(), opts)?;
@@ -4241,6 +4268,39 @@ mod tests {
         let l = list(&arch).unwrap();
         assert!(l.iter().any(|e| e.path == "a.txt" && e.encrypted), "{l:?}");
         let _ = fs::remove_dir_all(&out);
+    }
+
+    /// Issue 6662: a ZIP whose password another program turned into bytes in the user's code page opens, and a file added to it gets
+    /// the same password.
+    #[test]
+    fn zip_password_in_the_code_page_of_the_region() {
+        use zip::unstable::write::FileOptionsExt;
+        // a letter outside plain English that this PC's code page has
+        let Some((pw, bytes)) = ["şifre", "密码", "é1", "пароль"].iter().find_map(|p| Some((*p, names::password_bytes(p).get(1)?.clone()))) else { return };
+        for aes in [true, false] {
+            let out = tmp(if aes { "pwcp-aes" } else { "pwcp-old" });
+            let arch = out.join("z.zip");
+            let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            let o = if aes { o.with_aes_encryption_bytes(zip::AesMode::Aes256, &bytes) } else { o.with_deprecated_encryption(&bytes).unwrap() };
+            zw.start_file("x.txt", o).unwrap();
+            zw.write_all(b"icerik").unwrap();
+            zw.finish().unwrap();
+            check_password(&arch, &pw_opts(pw)).unwrap();
+            assert!(check_password(&arch, &pw_opts("yanlış")).is_err());
+            let new = out.join("yeni.txt");
+            fs::write(&new, b"yeni").unwrap();
+            edit::add(&arch, &[new], "", &pw_opts(pw), &mut |_| {}, &|| false).unwrap();
+            let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+            for i in 0..za.len() {
+                assert!(za.by_index_decrypt(i, &bytes).is_ok(), "aes {aes}: entry {i} has the archive's password");
+            }
+            let dest = out.join("d");
+            extract_with(&arch, &dest, &pw_opts(pw), &mut |_| {}, &|| false).unwrap();
+            assert_eq!(fs::read(dest.join("x.txt")).unwrap(), b"icerik");
+            assert_eq!(fs::read(dest.join("yeni.txt")).unwrap(), b"yeni");
+            let _ = fs::remove_dir_all(&out);
+        }
     }
 
     #[test]

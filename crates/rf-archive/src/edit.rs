@@ -613,7 +613,8 @@ fn rewrite_zip(
     if encrypted && items.iter().any(|i| !i.is_dir) {
         super::check_password(archive, opts)?;
     }
-    let pw = if encrypted { opts.pw() } else { None };
+    // (the same bytes as the files that are there: a second reading of the password would be a second password)
+    let pw = if encrypted { super::zip_password(&mut za, opts) } else { None };
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(CHUNK, crate::create_part(part)?));
     let mut n_removed = 0u64;
     for i in 0..za.len() {
@@ -638,7 +639,7 @@ fn rewrite_zip(
         ctx.emit(false);
     }
     for item in items {
-        zip_put(&mut zw, item, 5, pw, ctx)?;
+        zip_put(&mut zw, item, 5, pw.as_ref().map(|p| p.as_slice()), ctx)?;
     }
     // (the text a ZIP can carry for the whole archive)
     zw.set_raw_comment(za.comment().into())?;

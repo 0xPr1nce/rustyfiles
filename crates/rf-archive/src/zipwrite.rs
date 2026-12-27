@@ -567,7 +567,7 @@ pub(crate) fn write_aes(items: &[Item], part: &mut crate::Part, level: u32, pass
         let r = (|| -> Result<()> {
             for (i, item) in items.iter().enumerate() {
                 if !pool.in_memory(i) {
-                    crate::zip_put(&mut zw, item, level, Some(password), ctx)?;
+                    crate::zip_put(&mut zw, item, level, Some(password.as_bytes()), ctx)?;
                     continue;
                 }
                 if (ctx.cancelled)() {
@@ -731,7 +731,7 @@ mod tests {
         let mut cx = ctx(&mut p, &c);
         let mut zw = zip::ZipWriter::new(BufWriter::new(fs::File::create(arch).unwrap()));
         for item in items {
-            crate::zip_put(&mut zw, item, level, Some(PW), &mut cx).unwrap();
+            crate::zip_put(&mut zw, item, level, Some(PW.as_bytes()), &mut cx).unwrap();
         }
         zw.finish().unwrap().flush().unwrap();
     }
