@@ -1692,7 +1692,7 @@ enum FerryPage {
                 icon: "eye",
                 control: .choice(
                     options: [("off", String(localized: "No one")), ("trusted", String(localized: "Trusted devices only")), ("everyone", String(localized: "Everyone (10 minutes)"))],
-                    get: { switch FerrySettings.visibility { case .off: "off"; case .everyone: "everyone"; case .trusted: "trusted" } },
+                    get: { switch svc.visibility { case .off: "off"; case .everyone: "everyone"; case .trusted: "trusted" } },
                     set: { svc.setVisibility($0 == "off" ? .off : $0 == "everyone" ? .everyone : .trusted) })),
             .card(
                 title: String(localized: "Device name"), detail: FerrySettings.effectiveName, icon: "pencil",

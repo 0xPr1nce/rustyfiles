@@ -293,6 +293,12 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 0.3)
         check(Lockers.holders([held]).contains { $0.pid == holder.processIdentifier }, "\"Programs using it\" finds a program that has the file open")
         holder.terminate()
+        // (Ferry itself is not started here: it would announce this Mac on the network)
+        var presence = FerryPresence(chosen: .off)
+        presence.forPage = true
+        check(presence.now == .everyone && presence.chosen == .off, "the Ferry page shows this Mac to everyone and keeps the choice")
+        presence.chosen = .trusted
+        check(presence.now == .trusted, "a choice made on the Ferry page holds at once")
         let qa = QuickCommands.arguments("--open \"two words\" {selection} -C {folder}", folder: URL(fileURLWithPath: "/tmp/d"),
                                          selection: [URL(fileURLWithPath: "/a b"), URL(fileURLWithPath: "/c")])
         check((try? qa.get()) == ["--open", "two words", "/a b", "/c", "-C", "/tmp/d"], "a command's arguments get the folder and the selection")
