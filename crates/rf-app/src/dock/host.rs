@@ -1605,7 +1605,9 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     let already_parked = !dock.parked.is_empty();
     let edge = host.prefs.position;
     let glass_drawn = !host.prefs.effective_plain() && crate::settings::glass_available();
-    let stay_parked = !visible && for_fullscreen && glass_drawn && !dock.tucked;
+    // (Windows 10 only for now: it was tried there and nowhere else)
+    let windows_10 = (1..rf_win::osver::WIN11_BUILD).contains(&rf_win::osver::build());
+    let stay_parked = windows_10 && !visible && for_fullscreen && glass_drawn && !dock.tucked;
     let park = stay_parked && !leaving && !already_parked && dock.geo.is_some();
     let parked_homes: Vec<(isize, Rect)> = if park || already_parked { island_windows(dock) } else { Vec::new() };
     let (park_move, coming_back): (Vec<(isize, Rect)>, Vec<(isize, Rect)>) = if park {
@@ -1632,7 +1634,8 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
                 island::set_visible(*h, false);
             }
         }
-        for (h, r) in home {
+        // (parked straight from where the stopped slide left them: put back first, they flashed up while still shown)
+        for (h, r) in home.into_iter().filter(|_| park_move.is_empty()) {
             island::place(h, r);
         }
         for (h, r) in park_move {

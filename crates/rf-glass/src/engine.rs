@@ -460,11 +460,18 @@ unsafe fn measure(hwnd: isize, dwm: &mut BTreeMap<isize, DwmFacts>, now: Instant
     // glass, so it is not drawn and does not keep a capture session open. MonitorFromWindow's nearest monitor must not count it.
     let on_main = known && origin.x < mi.rcMonitor.right && rc.right > mi.rcMonitor.left && origin.y < mi.rcMonitor.bottom && rc.bottom > mi.rcMonitor.top;
     if !on_main && also == [0, 0] {
-        return Seen::Hidden;
+        // (a window just past the edge is about to slide in, and its glass has to be there with its first row)
+        let near = RECT { left: rc.left - EDGE_ROOM, top: rc.top - EDGE_ROOM, right: rc.right + EDGE_ROOM, bottom: rc.bottom + EDGE_ROOM };
+        if monitors_also(near, 0) == [0, 0] {
+            return Seen::Hidden;
+        }
     }
     let maximized = IsZoomed(h).as_bool();
     Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || maximized, maximized, round: facts.round, hmon: hmon.0 as isize, also })
 }
+
+/// How near to a monitor a window off the screen still has its glass drawn, in px. (The Dock parks its islands 64 px away.)
+const EDGE_ROOM: i32 = 32;
 
 /// The monitors other than `main` that `r` (screen px) lies on, two at most.
 unsafe fn monitors_also(r: RECT, main: isize) -> [isize; 2] {
