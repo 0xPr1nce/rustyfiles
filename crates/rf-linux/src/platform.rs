@@ -317,6 +317,8 @@ pub mod apps {
         name: String,
         exec: String,
         icon: String,
+        /// `Terminal=true`: a program that runs in a terminal
+        terminal: bool,
     }
 
     /// The entry a `.desktop` file's text holds, when it is one to show: a program with a name and a command, neither hidden
@@ -324,7 +326,7 @@ pub mod apps {
     fn entry_of(id: &str, text: &str) -> Option<Entry> {
         let mut section = false;
         let (mut name, mut exec, mut icon, mut kind) = (String::new(), String::new(), String::new(), String::new());
-        let (mut try_exec, mut hidden, mut no_display) = (None, false, false);
+        let (mut try_exec, mut hidden, mut no_display, mut terminal) = (None, false, false, false);
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('[') {
@@ -344,6 +346,7 @@ pub mod apps {
                 "Type" => kind = v.to_string(),
                 "NoDisplay" => no_display = v.eq_ignore_ascii_case("true"),
                 "Hidden" => hidden = v.eq_ignore_ascii_case("true"),
+                "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
                 _ => {}
             }
         }
@@ -356,7 +359,7 @@ pub mod apps {
                 return None;
             }
         }
-        Some(Entry { id: id.to_string(), name, exec, icon })
+        Some(Entry { id: id.to_string(), name, exec, icon, terminal })
     }
 
     /// The applications of these data folders, each `.desktop` id once (the first folder keeps one it shares with a later
@@ -457,7 +460,7 @@ pub mod apps {
         let file = dirs.iter().map(|d| d.join("applications").join(&entry.id)).find(|p| p.is_file()).unwrap_or_default();
         let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, &file.to_string_lossy())
             .ok_or_else(|| anyhow::anyhow!("{}: empty Exec=", entry.id))?;
-        spawn(&argv)
+        spawn(&if entry.terminal { crate::shell::in_terminal(argv)? } else { argv })
     }
 
     #[cfg(test)]
@@ -543,6 +546,13 @@ pub mod apps {
             // an empty icon gets no --icon with an empty argument
             assert_eq!(argv("app %i", "", "App", ""), ["app"]);
             assert_eq!(exec_argv("%f", "", "", ""), None, "nothing to start");
+        }
+
+        #[test]
+        fn an_application_says_when_it_needs_a_terminal() {
+            assert!(entry_of("htop.desktop", &(desktop("Htop", "htop") + "Terminal=true\n")).unwrap().terminal);
+            assert!(!entry_of("gimp.desktop", &(desktop("GIMP", "gimp") + "Terminal=false\n")).unwrap().terminal);
+            assert!(!entry_of("gimp.desktop", &desktop("GIMP", "gimp")).unwrap().terminal);
         }
 
         /// The Desktop Entry spec expands a field code wherever it stands in an argument ("--title=%c"), and
@@ -5519,10 +5529,32 @@ pub mod shell {
         }
     }
 
-    pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
+    /// `argv` as a command line that runs it in the terminal `program`: what a `.desktop` file with `Terminal=true` asks for (vim,
+    /// htop). Started by itself such a program has no screen and ends at once.
+    pub fn terminal_command(program: &str, argv: Vec<String>) -> Vec<String> {
+        let before: &[&str] = match Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or(program) {
+            "gnome-terminal" => &["--"],
+            "xfce4-terminal" => &["-x"],
+            "wezterm" => &["start", "--"],
+            "kitty" | "foot" => &[],
+            _ => &["-e"],
+        };
+        std::iter::once(program).chain(before.iter().copied()).map(String::from).chain(argv).collect()
+    }
+
+    /// [`terminal_command`] with the terminal of this computer.
+    pub fn in_terminal(argv: Vec<String>) -> anyhow::Result<Vec<String>> {
+        Ok(terminal_command(&this_terminal()?, argv))
+    }
+
+    fn this_terminal() -> anyhow::Result<String> {
         let wanted = std::env::var("TERMINAL").ok();
         let installed = |p: &str| if p.contains('/') { Path::new(p).is_file() } else { crate::on_path(p) };
-        let program = terminal_program(wanted.as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))?;
+        terminal_program(wanted.as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))
+    }
+
+    pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
+        let program = this_terminal()?;
         let mut child = std::process::Command::new(&program)
             .args(terminal_args(&program, dir))
             .current_dir(dir)
@@ -5609,6 +5641,17 @@ pub mod shell {
             assert!(err.to_string().contains("rf-no-such-program"), "{err}");
         }
 
+
+        #[test]
+        fn a_program_is_run_in_each_terminal_its_own_way() {
+            let of = |terminal| terminal_command(terminal, vec!["vim".into(), "/a b.txt".into()]).join("|");
+            assert_eq!(of("gnome-terminal"), "gnome-terminal|--|vim|/a b.txt");
+            assert_eq!(of("/usr/bin/konsole"), "/usr/bin/konsole|-e|vim|/a b.txt");
+            assert_eq!(of("xfce4-terminal"), "xfce4-terminal|-x|vim|/a b.txt");
+            assert_eq!(of("wezterm"), "wezterm|start|--|vim|/a b.txt");
+            assert_eq!(of("kitty"), "kitty|vim|/a b.txt");
+            assert_eq!(of("x-terminal-emulator"), "x-terminal-emulator|-e|vim|/a b.txt");
+        }
 
         #[test]
         fn the_users_terminal_wins_and_then_the_desktops() {
