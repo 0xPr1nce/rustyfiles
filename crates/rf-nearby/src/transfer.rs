@@ -600,7 +600,20 @@ fn numbered(name: &str, n: u32) -> String {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
     };
-    format!("{stem} ({n}){ext}")
+    let end = format!(" ({n}){ext}");
+    format!("{}{end}", cut_name(stem, MAX_NAME.saturating_sub(end.len())))
+}
+
+/// The bytes a name may have (Linux; Windows and the Mac count letters, and never allow fewer).
+const MAX_NAME: usize = 255;
+
+/// The first `bytes` bytes of a name at most, never cut inside a letter.
+fn cut_name(name: &str, bytes: usize) -> &str {
+    let mut end = name.len().min(bytes);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 fn free_name(dest: &Path, name: &str) -> String {
@@ -727,6 +740,13 @@ fn staging(dest: &Path, target: &Path) -> PathBuf {
     let mut parts = rel.components();
     let Some(top) = parts.next() else { return part(target) };
     let mut name = top.as_os_str().to_owned();
+    if name.len() + PART.len() > MAX_NAME {
+        // (made shorter there, with a sum of the whole name so that two long ones that begin alike stay two)
+        let whole = name.to_string_lossy().into_owned();
+        let sum = blake3::hash(whole.as_bytes()).to_hex();
+        name = cut_name(&whole, MAX_NAME - PART.len() - 9).into();
+        name.push(format!("~{}", &sum[..8]));
+    }
     name.push(PART);
     let mut p = dest.join(name);
     p.extend(parts);
@@ -1053,6 +1073,22 @@ mod tests {
         let top = vec![Item { path: "A.txt".into(), ..Default::default() }, Item { path: "a.txt".into(), ..Default::default() }];
         let t = targets(dir.path(), &top);
         assert_eq!(t, vec![dir.path().join("A.txt"), dir.path().join("A (2).txt")]);
+    }
+
+    #[test]
+    fn a_very_long_name_has_room_for_what_is_put_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["a".repeat(255), "a".repeat(254) + "b", "文".repeat(83) + ".txt"];
+        let mut stages = std::collections::HashSet::new();
+        for name in &names {
+            let stage = staging(dir.path(), &dir.path().join(name));
+            assert!(stage.to_string_lossy().ends_with(PART));
+            std::fs::write(&stage, b"x").unwrap();
+            assert!(stages.insert(stage), "{name}");
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+            // the name is taken now: the next one with it gets a number
+            std::fs::write(dir.path().join(free_name(dir.path(), name)), b"y").unwrap();
+        }
     }
 
     #[test]
