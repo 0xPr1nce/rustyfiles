@@ -501,10 +501,14 @@ impl<'a> Gen<'a> {
                         toks.push(Tok::Break(size));
                         continue;
                     }
-                    c if c.is_whitespace() && c != '\u{a0}' => {
+                    // (spaces that begin a line are an indent, and several in a row line words up under each other: a text file means
+                    // them, and a page or a Markdown file has had its own made one before it comes here)
+                    c if c.is_whitespace() && c != '\u{a0}' && !(word.is_empty() && matches!(toks.last(), None | Some(Tok::Break(_)))) => {
                         flush(self, &mut word, &mut toks);
-                        if !matches!(toks.last(), Some(Tok::Space(_))) {
-                            toks.push(Tok::Space(self.space_width(slot, size)));
+                        let w = self.space_width(slot, size);
+                        match toks.last_mut() {
+                            Some(Tok::Space(space)) => *space += w,
+                            _ => toks.push(Tok::Space(w)),
                         }
                         continue;
                     }
@@ -514,7 +518,7 @@ impl<'a> Gen<'a> {
                 if breaks_anywhere(ch) {
                     flush(self, &mut word, &mut toks);
                 }
-                let ch = if ch == '\u{a0}' { ' ' } else { ch };
+                let ch = if ch.is_whitespace() { ' ' } else { ch };
                 let (s, gid) = self.glyph(slot, ch);
                 let w = self.slots[s].as_ref().unwrap().adv(gid) * size;
                 match word.last_mut() {
@@ -1358,6 +1362,22 @@ mod tests {
     }
 
     /// Issue 5739: Chinese text takes its glyphs from the system's Chinese font, a collection, and is cut down from it.
+    #[test]
+    fn a_text_file_keeps_its_indent_and_columns() {
+        let Some(f) = fonts() else { return };
+        let mut g = Gen::new(&f, false).unwrap();
+        g.blocks(&crate::doc_read::plain("ab\n    ab\nab      ab\nab ab").blocks, ML, 400.0, &[], BLACK, false);
+        // where each piece of text begins, from the left
+        let xs: Vec<f32> = g.pages[0].ops.lines().filter_map(|l| l.split(" rg 1 0 0 1 ").nth(1)?.split(' ').next()?.parse().ok()).collect();
+        let space = g.space_width(R, 11.0);
+        let word = g.slots[R].as_ref().unwrap();
+        let ab: f32 = "ab".chars().map(|c| word.adv(word.face.glyph_index(c).unwrap().0) * 11.0).sum();
+        // the lines: "ab" | the first space of the indent, "ab" | "ab", "ab" | "ab", "ab"
+        let want = [0.0, 0.0, 4.0 * space, 0.0, ab + 6.0 * space, 0.0, ab + space];
+        assert_eq!(xs.len(), want.len(), "{xs:?}");
+        assert!(xs.iter().zip(want).all(|(x, w)| (x - ML - w).abs() < 0.05), "{xs:?} {want:?}");
+    }
+
     #[test]
     fn chinese_text_has_its_glyphs() {
         let Some(f) = fonts() else { return };
