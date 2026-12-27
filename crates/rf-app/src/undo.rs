@@ -304,7 +304,7 @@ fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mu
 
 /// The pairs whose item is at its new place on the disk and no longer at its old one: what an Undo or a Redo that skips some of its
 /// items did move.
-fn arrived(pairs: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn arrived(pairs: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
     let there = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
     pairs.into_iter().filter(|(from, to)| there(to) && !there(from)).collect()
 }
