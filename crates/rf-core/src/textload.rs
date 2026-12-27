@@ -49,9 +49,20 @@ pub fn detect(head: &[u8]) -> (&'static Encoding, usize) {
     if utf8_valid_prefix(head) {
         return (UTF_8, 0);
     }
+    (guess(head), 0)
+}
+
+/// Whether a whole file is in an old code page although only its last letters are no UTF-8 ("araç", whose "ç" looks like a letter
+/// that was cut). One with UTF-8 letters before them is UTF-8, and really cut.
+fn old_end(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_none() && bytes[..e.valid_up_to()].is_ascii())
+}
+
+/// The old code page `bytes` are most likely in.
+fn guess(bytes: &[u8]) -> &'static Encoding {
     let mut d = chardetng::EncodingDetector::new();
-    d.feed(head, true);
-    (d.guess(*LOCALE_TLD.read(), true), 0)
+    d.feed(bytes, true);
+    d.guess(*LOCALE_TLD.read(), true)
 }
 
 /// Baytları tanınan kodlamayla çözer.
@@ -60,10 +71,8 @@ pub fn detect_and_decode(bytes: &[u8]) -> (String, &'static str) {
     let (mut enc, bom) = detect(head);
     // A beginning in plain English letters is right in every code page, so it says nothing about the letters further on: an old log
     // or subtitle whose first "ş" came late showed a � for each of them.
-    if head.len() < bytes.len() && head.is_ascii() && enc == UTF_8 && std::str::from_utf8(bytes).is_err() {
-        let mut d = chardetng::EncodingDetector::new();
-        d.feed(bytes, true);
-        enc = d.guess(*LOCALE_TLD.read(), true);
+    if head.len() < bytes.len() && head.is_ascii() && enc == UTF_8 && std::str::from_utf8(bytes).is_err() || head.len() == bytes.len() && old_end(bytes) {
+        enc = guess(bytes);
     }
     let (s, _) = enc.decode_without_bom_handling(&bytes[bom..]);
     (s.into_owned(), enc.name())
@@ -92,7 +101,10 @@ impl TextFile {
         let len = file.metadata()?.len();
         let mut head = vec![0u8; SNIFF.min(len as usize)];
         file.read_exact(&mut head)?;
-        let (enc, bom) = detect(&head);
+        let (mut enc, bom) = detect(&head);
+        if head.len() as u64 == len && enc == UTF_8 && old_end(&head) {
+            enc = guess(&head);
+        }
         Ok(TextFile {
             path: path.to_path_buf(),
             file,
@@ -285,6 +297,22 @@ mod tests {
         let mut utf8 = "plain\n".repeat(20_000) + "çay ve şeker";
         utf8.push('ş');
         assert_eq!(detect_and_decode(utf8.as_bytes()), (utf8.clone(), "UTF-8"));
+    }
+
+    #[test]
+    fn an_old_letter_at_the_very_end_is_read_too() {
+        // "ç" and "é" there look like the first byte of a UTF-8 letter that was cut
+        let path = std::env::temp_dir().join(format!("rf-textload-end-{}.txt", std::process::id()));
+        for (bytes, text) in [(&b"kitap ve ara\xe7"[..], "kitap ve araç"), (b"un caf\xe9", "un café")] {
+            assert_eq!(detect_and_decode(bytes).0, text);
+            std::fs::write(&path, bytes).unwrap();
+            let f = TextFile::open(&path).unwrap();
+            f.index_all();
+            assert_eq!(f.line(0).as_deref(), Some(text));
+        }
+        let _ = std::fs::remove_file(&path);
+        // a UTF-8 text that was cut inside its last letter stays UTF-8
+        assert_eq!(detect_and_decode(&"çay ve ş".as_bytes()[..9]).1, "UTF-8");
     }
 
     #[test]
