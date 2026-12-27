@@ -388,6 +388,20 @@ enum SelfTest {
         scroll(sv, ended, dx: 0)
         check(swiped.isEmpty, "a short sideways nudge is not a swipe")
 
+        let package = root.appendingPathComponent("Sample.app")
+        try? fm.createDirectory(at: package.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        fm.createFile(atPath: package.appendingPathComponent("Contents/data.bin").path, contents: Data(count: 3_000_000))
+        PropertiesWindow.show([package])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let window = NSApp.windows.first { $0.windowController is PropertiesWindow && $0.title.contains("Sample") }
+            func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+            let shown = window?.contentView.map(texts) ?? []
+            func shows(_ size: UInt64) -> Bool { shown.contains { $0.hasPrefix(formatSize(bytes: size) + " (") } }
+            check(shows(folderSize(path: package.path)) && shows(folderSizeWith(path: package.path, onDisk: true)) && !shows(0),
+                  "Properties gives an app the same size and size on disk as the list, not 0 (\(shown))")
+            window?.close()
+        }
+
         // 0c. a full folder keeps room under its last row whose right click opens the
         // folder's own menu (Open in Terminal…): the inset below the document
         let room = SwipeScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
