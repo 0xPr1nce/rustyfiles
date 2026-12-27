@@ -419,8 +419,9 @@ async fn list_on(sftp: &SftpSession, path: &str) -> std::io::Result<Vec<Entry>> 
 /// Whether a server's name can stand for one item of the folder. The app makes an item's location by joining its name to the
 /// folder's, and on Windows a name holding `\`, `/` or a drive (`C:\Windows`) would not stay under the `sftp://` folder: it could
 /// make a local path the read-only guards let through. A server may send any bytes, so such names are left out of the listing.
+/// Elsewhere there are no drives, and a colon is an ordinary letter ("2026-12-27 12:30.png").
 fn safe_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+    !name.is_empty() && name != "." && name != ".." && !name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\') || (cfg!(windows) && c == ':'))
 }
 
 /// An entry as the folder view shows it; names starting with a dot are hidden, as Unix keeps them.
@@ -856,8 +857,12 @@ mod tests {
         for ok in ["readme.txt", ".profile", "a b", "ünï"] {
             assert!(safe_name(ok), "{ok}");
         }
-        for bad in ["", ".", "..", "a/b", r"a\b", "C:", r"C:\Windows", "x\0y", "x\ny"] {
+        for bad in ["", ".", "..", "a/b", r"a\b", r"C:\Windows", "x\0y", "x\ny"] {
             assert!(!safe_name(bad), "{bad:?}");
+        }
+        // a colon names a drive on Windows only
+        for colon in ["C:", "2026-12-27 12:30.png"] {
+            assert_eq!(safe_name(colon), !cfg!(windows), "{colon}");
         }
     }
 
