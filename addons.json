@@ -731,6 +731,33 @@
       "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
       "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
       "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
+    },
+    {
+      "id": "mrpicker",
+      "name": "mrpicker",
+      "version": "0.1.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "MrNizzy",
+      "source": "https://github.com/MrNizzy/mrpicker",
+      "icon": "https://github.com/MrNizzy/mrpicker/releases/download/v0.1.0/mrpicker.png",
+      "experimental": true,
+      "uninstall": "--uninstall",
+      "summary": "PowerToys-style screen color picker for rustyfiles.",
+      "description": "Pick any pixel on screen with a global hotkey (Ctrl+Alt+C by default) and copy its value as HEX, RGB or HSL. A dimmed full-screen overlay with a magnifier loupe follows the cursor without stealing focus from the app you came from. mrpicker stays in the tray, keeps a 20-colour history, and its settings window follows the rustyfiles look and language.",
+      "usage": "Press Ctrl+Alt+C (or left-click the tray icon, or choose Pick color in the tray menu) to open the magnifier overlay, then left-click to copy the sampled colour. Press Esc or right-click to cancel. Open Settings from the tray menu to change the hotkey, default format, history, autostart and language. CLI: --pick, --settings, --resident, --quit, --uninstall, --theme <system|light|dark|black>, --lang <code>.",
+      "files": {
+        "x64": {
+          "url": "https://github.com/MrNizzy/mrpicker/releases/download/v0.1.0/mrpicker-0.1.0-x64.zip",
+          "sha256": "f751bfe976a3f6918906175e610c35886ebbf688402c1e949dedb3e5cafead91",
+          "size": 455805
+        },
+        "arm64": {
+          "url": "https://github.com/MrNizzy/mrpicker/releases/download/v0.1.0/mrpicker-0.1.0-arm64.zip",
+          "sha256": "07d0d4a132a6170d11375d832e4a5b7f963d3151eadd573f790f444726fdbd60",
+          "size": 433998
+        }
+      }
     }
   ]
 }
