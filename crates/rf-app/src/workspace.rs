@@ -967,6 +967,11 @@ pub struct Workspace {
     shelf_open: bool,
     address: Entity<InputState>,
     editing_address: bool,
+    /// Whether a dialog of [`Self::dialogs`] was open when the window was last drawn, and who had the keyboard.
+    // (Weak: a box that is gone, such as a bookmark's name after Enter, must let go of the keyboard for the file list to get it.)
+    dialog_keyboard: DialogKeyboard<gpui::WeakFocusHandle>,
+    /// The layer the dialogs are drawn in: Tab stays inside it.
+    dialogs_focus: FocusHandle,
     /// Location shown when inline address editing started, so any navigation away refreshes the bar.
     address_edit_loc: Option<Location>,
     /// The Omnibar is in search mode (Ctrl+F / its search button) instead of showing the path.
@@ -1933,6 +1938,51 @@ fn cancel_tab_walk(tabs: &mut [&mut TabUse]) -> Option<usize> {
     let ix = tabs.iter().position(|t| t.reached)?;
     tabs[ix].reached = false;
     Some(ix)
+}
+
+/// Who has the keyboard while a dialog is drawn over the window (issue 6650). The file list takes it for reasons of its own: a question
+/// that comes up while a file is being renamed (a server's password, a name conflict of a copy) ends the renaming, and the list then
+/// had the keyboard behind the question. So it goes back to the dialog, and to the list when the dialog closes.
+///
+/// A dialog that takes the place of another one (two servers ask at the same time) gives it back to that one, which is gone. Then what
+/// had it before both gets it, unless another tab is open by now.
+struct DialogKeyboard<F> {
+    open: bool,
+    /// The open tab's list, before the dialog.
+    list: Option<F>,
+    /// Who had it before the dialog. A dialog that is a window of its own leaves it there, and nothing is done.
+    before: Option<F>,
+    dialog: Option<F>,
+    list_waits: bool,
+}
+
+impl<F: Clone + PartialEq> DialogKeyboard<F> {
+    /// The window is drawn with a dialog `open` or not, and `now` has the keyboard. Gives who is to have it instead. (`list` is the open
+    /// tab's; there is none while the last tab goes.)
+    fn drawn(&mut self, open: bool, now: Option<F>, list: Option<F>) -> Option<F> {
+        let was_open = std::mem::replace(&mut self.open, open);
+        if !open {
+            let to = if std::mem::take(&mut self.list_waits) {
+                list.clone()
+            } else if was_open && now.is_none() && list == self.list {
+                self.before.take()
+            } else {
+                None
+            };
+            self.before = to.clone().or(now);
+            self.list = list;
+            self.dialog = None;
+            return to;
+        }
+        if list.is_none() || now != list {
+            if now != self.before {
+                self.dialog = now;
+            }
+            return None;
+        }
+        self.list_waits |= self.dialog.is_some();
+        self.dialog.clone()
+    }
 }
 
 /// The tab in front after tab `ix` was closed, with `active` in front before and `left` tabs left: `back`, the tab a page tab of its
@@ -3358,8 +3408,9 @@ impl Workspace {
                 // a place as always; with the setting on, text that names no place is tried as a program (address_cmd.rs)
                 this.enter_address_text(text, from_completion, window, cx);
             }
-            // (not while the box's own right-click menu has the keyboard: text_menu.rs)
-            InputEvent::Blur if !crate::fluent_menu::is_open(cx) => {
+            // (not while the box's own right-click menu has the keyboard: text_menu.rs; nor while a dialog has it, which gives it back
+            // when it closes: to a box that was gone by then, and no key did anything until the next click, issue 6650)
+            InputEvent::Blur if !crate::fluent_menu::is_open(cx) && !this.dialog_keyboard.open => {
                 this.finish_address_edit();
                 cx.notify();
             }
@@ -3447,7 +3498,7 @@ impl Workspace {
             }
             // clicking elsewhere: the Omnibar shows the path again (the query stays as a chip)
             if let InputEvent::Blur = ev {
-                if this.search_mode && !crate::fluent_menu::is_open(cx) {
+                if this.search_mode && !crate::fluent_menu::is_open(cx) && !this.dialog_keyboard.open {
                     this.search_mode = false;
                     this.search_hist_sel = None;
                     cx.notify();
@@ -3604,6 +3655,8 @@ impl Workspace {
             shelf_open: false,
             address,
             editing_address: false,
+            dialog_keyboard: DialogKeyboard { open: false, list: None, before: None, dialog: None, list_waits: false },
+            dialogs_focus: cx.focus_handle(),
             address_edit_loc: None,
             search_mode: false,
             search_everywhere: false,
@@ -5075,13 +5128,70 @@ impl Workspace {
     fn palette_lost_keyboard(&self, window: &Window, cx: &App) -> bool {
         let lost = self.palette.as_ref().is_some_and(|p| !p.read(cx).has_keyboard(window, cx))
             || self.quick_jump.as_ref().is_some_and(|q| !q.read(cx).has_keyboard(window, cx));
-        let lent = || {
-            crate::fluent_menu::is_open(cx)
-                || crate::prompt::current(window, cx).is_some()
-                || crate::conflict_dialog::current(window, cx).is_some()
-                || crate::torrent_choice::is_open(window, cx)
-        };
+        let lent = || crate::fluent_menu::is_open(cx) || self.dialog_keyboard.open;
         lost && window.is_window_active() && !lent()
+    }
+
+    /// Tab (or Shift+Tab, `back`) in a dialog. WHY not the window's own: that goes round everything in the window, so from the last box of
+    /// the rule editor it came to a button of Settings behind it, and there the shortcuts worked again (issue 6650).
+    fn tab_in_dialog(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let from = window.focused(cx);
+        // (Every stop, not only the first: backwards, something drawn twice sends the round back before it comes to the first one again.)
+        let mut seen = Vec::new();
+        loop {
+            if back {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            if self.dialogs_focus.contains_focused(window, cx) {
+                return;
+            }
+            match window.focused(cx) {
+                Some(at) if !seen.contains(&at) => seen.push(at),
+                _ => break, // once round: the dialog has nothing Tab stops at
+            }
+        }
+        window.focus(&from.unwrap_or_else(|| self.dialogs_focus.clone()), cx);
+    }
+
+    /// Every dialog open in this window, the lowest first. WHY one list: they are drawn beside the workspace, so that a key a dialog has no
+    /// use for ends there. Drawn inside it, the key went on to the window's shortcuts: Ctrl+Tab changed the tab behind the question "Move
+    /// to the Recycle Bin?" and took the keyboard along, and Esc no longer closed the question (issue 6650). A new dialog goes in here;
+    /// the test `every_dialog_is_drawn_beside_the_workspace` finds one that does not. (Only while the window is drawn: it makes elements.
+    /// Elsewhere there is `dialog_keyboard.open`.)
+    fn dialogs(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
+        let bulk = self.bulk.clone().filter(|_| self.bulk_window.is_none()).map(|br| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hsla(0., 0., 0., 0.3))
+                // the pointer over the dialog is not over the folder behind it: without this the rows under it kept their hover, and
+                // their details cards (a folder's name, dates and path) opened over the dialog (issue 3048); the other dialogs' veils do it too
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(br)
+                .into_any_element()
+        });
+        [
+            crate::prompt::current(window, cx),
+            crate::prop_chooser::overlay(window, cx),
+            crate::torrent_choice::overlay(window, cx),
+            crate::conflict_dialog::current(window, cx),
+            crate::organizer::overlay(window, cx),
+            // (bulk rename as a window of its own: this window only dims itself)
+            self.bulk_window.map(crate::prompt::veil),
+            bulk,
+            self.dialog.clone().map(IntoElement::into_any_element),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -9358,7 +9468,7 @@ impl Workspace {
             // a press anywhere else (the title bar, the toolbar, the tabs: they take no focus) ends the address's editing, as Explorer's does
             // (a Discord report, 2026-12-10: only a click in the file list ended it). The suggestions stop their own presses first.
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                if this.editing_address && !crate::fluent_menu::is_open(cx) {
+                if this.editing_address && !crate::fluent_menu::is_open(cx) && !this.dialog_keyboard.open {
                     this.finish_address_edit();
                     this.focus_active(window, cx);
                     cx.notify();
@@ -14340,6 +14450,25 @@ impl Render for Workspace {
             window.set_rem_size(px(rem));
         }
         self.end_tab_drag_hints(cx);
+        let dialogs = self.dialogs(window, cx);
+        let dialog_closed = self.dialog_keyboard.open && dialogs.is_empty();
+        let list = self.tabs.get(self.active).map(|t| t.view().read(cx).focus.downgrade());
+        let now = window.focused(cx).map(|f| f.downgrade());
+        if dialog_closed {
+            // (the folder tree of a window that was made narrow behind the dialog is hidden, and no key reaches what is not drawn)
+            self.dialog_keyboard.before.take_if(|f| !f.upgrade().is_some_and(|f| f.is_rendered(window)));
+        }
+        if let Some(to) = self.dialog_keyboard.drawn(!dialogs.is_empty(), now, list).and_then(|f| f.upgrade()) {
+            window.focus(&to, cx);
+        }
+        // The address box and the search box wait behind a dialog for the keyboard; a dialog that gave it to something else ends them.
+        if dialog_closed && self.editing_address && !self.address.read(cx).focus_handle(cx).is_focused(window) {
+            self.finish_address_edit();
+        }
+        if dialog_closed && self.search_mode && !self.search.read(cx).focus_handle(cx).is_focused(window) {
+            self.search_mode = false;
+            self.search_hist_sel = None;
+        }
         // Ctrl+F, F6, Alt+Home and more take the keyboard from the palette and Quick jump and left them open, so the typing went to what
         // lies behind them (issue 6437). WHY here: whatever moves the keyboard draws the window, so no command needs a case of its own.
         if self.palette_lost_keyboard(window, cx) {
@@ -14359,11 +14488,20 @@ impl Render for Workspace {
         // focused (a window opened from a desktop icon, a closed popup took focus with it) they
         // would do nothing. The current folder takes focus back. (The same when the search box of Settings has it and is not drawn any
         // more, issue 6634.)
-        if !self.tabs.is_empty() && address_edit_stale(self.editing_address, self.address_edit_loc.as_ref(), self.active_tab().read(cx).location()) {
+        // (Not behind a dialog: when the button that had the keyboard is gone from it, as a condition's X in the rule editor, the dialog's
+        // first box has it.)
+        let nobody = window.focused(cx).is_none();
+        if !dialogs.is_empty() {
+            if nobody {
+                self.tab_in_dialog(false, window, cx);
+            }
+        } else if !self.tabs.is_empty() && address_edit_stale(self.editing_address, self.address_edit_loc.as_ref(), self.active_tab().read(cx).location()) {
             self.finish_address_edit();
             self.focus_active(window, cx);
         } else if !self.tabs.is_empty()
-            && (window.focused(cx).is_none() || crate::settings_view::search_box_gone(self.active_tab().read(cx).location(), window, cx))
+            && (nobody
+                || self.dialogs_focus.is_focused(window)
+                || crate::settings_view::search_box_gone(self.active_tab().read(cx).location(), window, cx))
         {
             self.focus_active(window, cx);
         }
@@ -15089,7 +15227,12 @@ impl Render for Workspace {
         }
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = self.dialog.is_some() || crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
+        let overlay_open = !dialogs.is_empty() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some();
+        // A key let go while a dialog has the keyboard is not heard here, as when another program is in front (see the window's activation).
+        if !dialogs.is_empty() {
+            self.parent_backspace.reset();
+            self.cancel_recent_walk(cx);
+        }
         // The keys were let go where this window did not hear it, and the mouse has told it since: without this, the release of some later
         // key would switch the tab (issue 6412). WHY not at once: a release that it does hear draws the window first, with the keys
         // already up.
@@ -15245,7 +15388,6 @@ impl Render for Workspace {
             h_flex().flex_1().min_h_0().relative().child(list_slot).children(shelf).children(preview).into_any_element()
         };
 
-        let mut menu = crate::fluent_menu::current(window, cx);
         let workspace = v_flex()
             .id("workspace")
             // Release at the workspace level so navigation, redraws and focus changes
@@ -15754,39 +15896,22 @@ impl Render for Workspace {
             .children(recent_list)
             .children(self.render_tab_dropdown(&p, cx))
             .children(self.palette.clone())
-            .children(self.quick_jump.clone())
-            .children(if self.dialog.is_none() { menu.take() } else { None })
-            .children(crate::select_box::overlay(window, cx))
-            .children(crate::prompt::current(window, cx))
-            .children(crate::prop_chooser::overlay(window, cx))
-            .children(crate::torrent_choice::overlay(window, cx))
-            .children(crate::conflict_dialog::current(window, cx))
-            .children(crate::organizer::overlay(window, cx))
-            .children(self.bulk_window.map(crate::prompt::veil))
-            .children(self.bulk.clone().filter(|_| self.bulk_window.is_none()).map(|br| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(hsla(0., 0., 0., 0.3))
-                    // the pointer over the dialog is not over the folder behind it: without this the rows under it kept their hover, and
-                    // their details cards (a folder's name, dates and path) opened over the dialog (issue 3048); the other dialogs' veils do it too
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(br)
-            }));
-        // Keep workspace shortcuts out of the form's dispatch path. Paint
-        // it and its text menus above the sidebar peek and suggestions.
-        if let Some(dialog) = &self.dialog {
-            let layer = div().absolute().inset_0().child(dialog.clone()).children(menu);
-            div().relative().size_full().child(workspace).child(deferred(layer).with_priority(3)).into_any_element()
-        } else {
-            workspace.into_any_element()
+            .children(self.quick_jump.clone());
+        // The menus and drop-down lists drawn inside the window. With a dialog open they lie above it: they can be its own.
+        let lists = [crate::fluent_menu::current(window, cx).map(IntoElement::into_any_element), crate::select_box::overlay(window, cx)];
+        if dialogs.is_empty() {
+            return workspace.children(lists.into_iter().flatten()).into_any_element();
         }
+        // Above the sidebar peek and the suggestions.
+        let layer = div()
+            .absolute()
+            .inset_0()
+            .track_focus(&self.dialogs_focus)
+            .on_action(cx.listener(|this, _: &rf_ui::root::NextStop, window, cx| this.tab_in_dialog(false, window, cx)))
+            .on_action(cx.listener(|this, _: &rf_ui::root::PreviousStop, window, cx| this.tab_in_dialog(true, window, cx)))
+            .children(dialogs)
+            .children(lists.into_iter().flatten());
+        div().relative().size_full().child(workspace).child(deferred(layer).with_priority(3)).into_any_element()
     }
 }
 
@@ -17739,6 +17864,129 @@ mod this_pc_start_tests {
         }
         for m in ["C:/Users", "shell:RecycleBinFolder", "--quick-search"] {
             assert!(!names_no_folder_for(m, true), "{m:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod dialog_layer_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::DialogKeyboard;
+
+    fn keyboard() -> DialogKeyboard<&'static str> {
+        DialogKeyboard { open: false, list: None, before: None, dialog: None, list_waits: false }
+    }
+
+    #[test]
+    fn the_file_list_does_not_take_the_keyboard_from_a_dialog() {
+        let mut k = keyboard();
+        // a question while a file is being renamed: the name is saved, and the list takes the keyboard
+        assert_eq!(k.drawn(false, Some("rename box"), Some("list")), None);
+        assert_eq!(k.drawn(true, Some("password"), Some("list")), None);
+        assert_eq!(k.drawn(true, Some("list"), Some("list")), Some("password"));
+        // from one box of the dialog to the next, and once more
+        assert_eq!(k.drawn(true, Some("button"), Some("list")), None);
+        assert_eq!(k.drawn(true, Some("list"), Some("list")), Some("button"));
+        // the dialog gives it back to the rename box, which is gone: the list has it
+        assert_eq!(k.drawn(false, Some("rename box"), Some("list")), Some("list"));
+        assert_eq!(k.drawn(false, Some("search"), Some("list")), None, "only once");
+        // no tab is left
+        assert_eq!(k.drawn(true, None, None), None);
+    }
+
+    #[test]
+    fn a_dialog_gives_the_keyboard_back_by_itself() {
+        let mut k = keyboard();
+        for before in ["list", "address"] {
+            assert_eq!(k.drawn(false, Some(before), Some("list")), None);
+            assert_eq!(k.drawn(true, Some("button"), Some("list")), None);
+            assert_eq!(k.drawn(false, Some(before), Some("list")), None, "{before}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_in_the_place_of_another_gives_the_keyboard_to_what_had_it_before_both() {
+        for (list_after, to) in [("list", Some("address")), ("the list of another tab", None)] {
+            let mut k = keyboard();
+            assert_eq!(k.drawn(false, Some("address"), Some("list")), None);
+            assert_eq!(k.drawn(true, Some("first question"), Some("list")), None);
+            assert_eq!(k.drawn(true, Some("second question"), Some("list")), None);
+            assert_eq!(k.drawn(false, None, Some(list_after)), to);
+            assert_eq!(k.drawn(false, to, Some(list_after)), None);
+            assert_eq!(k.drawn(false, None, Some(list_after)), None, "no dialog was open: a box that let go of it does not get it back");
+        }
+    }
+
+    #[test]
+    fn a_dialog_that_is_a_window_of_its_own_leaves_the_keyboard_alone() {
+        let mut k = keyboard();
+        for before in ["list", "rename box"] {
+            assert_eq!(k.drawn(false, Some(before), Some("list")), None);
+            assert_eq!(k.drawn(true, Some(before), Some("list")), None);
+            assert_eq!(k.drawn(true, Some("list"), Some("list")), None, "{before}: it went to the list as before");
+            assert_eq!(k.drawn(false, Some("list"), Some("list")), None);
+        }
+    }
+
+    fn sources(dir: &Path, into: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                sources(&path, into);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                into.push(path);
+            }
+        }
+    }
+
+    /// Whether the line lays a dark veil over a window, as every dialog does: one of its own, or the form dialog's of rf-ui.
+    /// (The names are put together here, so that these lines are not found themselves.)
+    fn lays_a_veil(line: &str) -> bool {
+        let shade = line.split("bg(hsla(0., 0., 0., ").nth(1).and_then(|l| l.split(')').next()).and_then(|n| n.parse::<f32>().ok());
+        shade.is_some_and(|n| (0.2..=0.5).contains(&n)) || [["dialog::", "VEIL"], ["Dialog::", "open("]].iter().any(|n| line.contains(&n.concat()))
+    }
+
+    /// A dialog drawn inside the workspace lets the window's shortcuts work behind it and take its keyboard (issue 6650), and nothing on the
+    /// screen tells before somebody presses one. No test here has a real window, so this one reads the source.
+    #[test]
+    fn every_dialog_is_drawn_beside_the_workspace() {
+        const ELSEWHERE: [&str; 3] = [
+            // no dialogs: they close when a shortcut takes the keyboard (issue 6437)
+            "command_palette", "quick_jump",
+            // drawn inside the Recycle Bin's own tab, not over the window: a change of its own (issue 6650)
+            "recycle_settings_view",
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        let workspace = read(&src.join("workspace.rs"));
+        let list = workspace.split("    fn dialogs(&self").nth(1).unwrap().split("\n    }\n").next().unwrap();
+
+        let mut files = Vec::new();
+        sources(&src, &mut files);
+        // (these draw windows of their own)
+        files.retain(|f| !["dock", "look", "shell", "snip"].iter().any(|w| f.starts_with(src.join(w))));
+        let mut found = 0;
+        for path in files {
+            // (`organizer/editor.rs` belongs to `organizer`)
+            let part = path.strip_prefix(&src).unwrap().components().next().unwrap().as_os_str().to_string_lossy().replace(".rs", "");
+            if part == "workspace" || ELSEWHERE.contains(&part.as_str()) || !read(&path).lines().any(lays_a_veil) {
+                continue;
+            }
+            found += 1;
+            let listed = ["overlay", "current"].iter().any(|f| list.contains(&format!("crate::{part}::{f}(window, cx)")));
+            assert!(listed, "{} has a dialog that `Workspace::dialogs` does not list: shortcuts would work behind it", path.display());
+        }
+        assert!(found >= 3, "the dialogs' veil is written differently now, and this test no longer finds them ({found})");
+
+        // and nothing else is laid over the window in the workspace itself
+        for (n, line) in workspace.lines().enumerate().filter(|(_, l)| !list.contains(l.trim())) {
+            // the big preview, whose keys are the file list's, and the form dialog, which the list has as `self.dialog`
+            let known_veil = line.contains("bg(hsla(0., 0., 0., 0.45))") || line.contains("this.dialog = Some(");
+            let layer = ["::overlay(window, cx)", "::current(window, cx)"].iter().any(|c| line.contains(c));
+            let known_layer = ["select_box::", "fluent_menu::", "let layer = "].iter().any(|k| line.contains(k));
+            assert!((!lays_a_veil(line) || known_veil) && (!layer || known_layer), "workspace.rs:{}: a dialog belongs in `Workspace::dialogs`: {}",
+                n + 1, line.trim());
         }
     }
 }
