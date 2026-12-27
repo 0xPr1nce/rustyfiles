@@ -226,6 +226,7 @@ pub fn invoke(ext: &str, id: &str, items: &[PathBuf]) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("no program {id:?} for {ext}"))?;
     let dir = items.first().and_then(|p| p.parent()).map(Path::to_path_buf);
     for argv in command_lines(&entry, items) {
+        let argv = if entry.terminal { crate::shell::in_terminal(argv)? } else { argv };
         let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("{}: empty Exec line", entry.id))?;
         crate::shell::spawn_detached(Path::new(program), args, dir.as_deref())?;
     }
@@ -287,6 +288,8 @@ pub(crate) struct Entry {
     pub icon: String,
     /// `NoDisplay=true`: a program that opens files but is not in the app list (offered for its types, not among all)
     pub no_display: bool,
+    /// `Terminal=true`: a program that runs in a terminal (vim)
+    pub terminal: bool,
 }
 
 /// The programs for `ext`, in the order they are offered.
@@ -307,7 +310,8 @@ pub(crate) fn open_as(mime: &str, path: &Path) -> bool {
     let Some(entry) = apps_for_mime(mime, &dirs).into_iter().next() else { return false };
     let dir = path.parent();
     command_lines(&entry, std::slice::from_ref(&path.to_path_buf()))
-        .iter()
+        .into_iter()
+        .map(|argv| if entry.terminal { crate::shell::in_terminal(argv).unwrap_or_default() } else { argv })
         .all(|argv| argv.split_first().is_some_and(|(program, args)| crate::shell::spawn_detached(Path::new(program), args, dir).is_ok()))
 }
 
@@ -525,7 +529,7 @@ pub(crate) fn parse_entry(id: &str, path: &Path, text: &str, lang: &str) -> Opti
         .iter()
         .filter(|k| k.as_str() != "Name[]")
         .find_map(|k| keys.get(k).filter(|v| !v.is_empty()).cloned())?;
-    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay") })
+    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay"), terminal: yes("Terminal") })
 }
 
 /// The command lines that open `items` with `entry`: one when its `Exec` takes a list (`%F`, `%U`), else one per item.
@@ -660,7 +664,7 @@ mod tests {
     }
 
     fn entry(exec: &str) -> Entry {
-        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into(), no_display: false }
+        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into(), no_display: false, terminal: false }
     }
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
@@ -833,6 +837,13 @@ mod tests {
         assert_eq!(offered("/x/main.c"), ["C Tool"]);
         assert_eq!(ext_for_items(&files(&["/x/a.JPG", "/x/b.jpg"])).as_deref(), Some(".JPG"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_program_for_the_terminal_is_known_as_one() {
+        let text = |last: &str| format!("[Desktop Entry]\nType=Application\nName=Vim\nExec=vim %F\n{last}\n");
+        assert!(parse_entry("vim.desktop", Path::new("/v"), &text("Terminal=true"), "").unwrap().terminal);
+        assert!(!parse_entry("vim.desktop", Path::new("/v"), &text("Terminal=false"), "").unwrap().terminal);
     }
 
     #[test]
