@@ -1031,6 +1031,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Boşalt", "Empty"),
     ("geri alınamayacak şekilde silinecek.", "will be deleted and can't be recovered."),
     ("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.", "An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin."),
+    ("Windows cannot do this with \"{name}\": a name that ends with a dot or a space, or is the name of a device, leads it to another item. Rename it first.", "Windows cannot do this with \"{name}\": a name that ends with a dot or a space, or is the name of a device, leads it to another item. Rename it first."),
     ("Geri dönüşüm kutusuna taşınsın mı?", "Move to the Recycle Bin?"),
     ("geri dönüşüm kutusuna taşınacak.", "will be moved to the Recycle Bin."),
     ("Sil", "Delete"),

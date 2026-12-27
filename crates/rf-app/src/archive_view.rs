@@ -351,6 +351,7 @@ fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: 
         cx,
         title,
         move |t| {
+            sources.iter().chain([&started]).try_for_each(|p| rf_win::fileops::refuse_look_alike(p))?;
             writing(&started, true);
             let cancel = t.cancel.clone();
             let opts = options(&started);

@@ -647,6 +647,8 @@ pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path, stop: &dyn Fn(
         let msg = if cfg!(windows) { "{name}: this name cannot be used on Windows" } else { "invalid name" };
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr(msg).replace("{name}", &name)));
     }
+    #[cfg(windows)]
+    crate::fileops::refuse_look_alike(dest_dir).map_err(std::io::Error::other)?;
     let local = dest_dir.join(&name);
     if local.symlink_metadata().is_ok() {
         let msg = if cfg!(windows) { "{name}: an item of this name is already copied (Windows does not tell names apart by case)" } else { "already exists" };
@@ -808,6 +810,8 @@ impl SkippedLinks {
 }
 
 async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32, skipped: &mut SkippedLinks) -> std::io::Result<()> {
+    // (taken as written, as on FTP)
+    let local = &*crate::wide::exact(local);
     if !local.is_dir() {
         return put(sftp, local, remote).await;
     }

@@ -11,6 +11,7 @@ use rf_ui::input::{InputEvent, InputState};
 use gpui::*;
 use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};
+use rf_win::wide::exact;
 #[cfg(windows)]
 use windows::Win32::Foundation::POINT;
 #[cfg(windows)]
@@ -455,11 +456,11 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
         if stopped() {
             return Ok(false);
         }
-        for e in std::fs::read_dir(&d)?.flatten() {
+        for e in std::fs::read_dir(exact(&d))?.flatten() {
             if stopped() {
                 return Ok(false);
             }
-            let p = e.path();
+            let p = d.join(e.file_name());
             let ft = e.file_type()?;
             if ft.is_dir() && !ft.is_symlink() {
                 stack.push(p.clone());
@@ -483,14 +484,14 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
         };
         let mut n = 2;
         // (a link that leads nowhere has its name all the same, and a rename would replace it)
-        while std::fs::symlink_metadata(&dest).is_ok() {
+        while std::fs::symlink_metadata(exact(&dest)).is_ok() {
             dest = dir.join(format!("{stem} ({n}){ext}"));
             n += 1;
         }
         if stopped() {
             return Ok(false);
         }
-        std::fs::rename(f, &dest)?;
+        std::fs::rename(exact(f), exact(&dest))?;
         rec.moves.push((f.clone(), dest));
     }
     // deepest first: a folder is empty once its children are gone
@@ -499,7 +500,7 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
         if stopped() {
             return Ok(false);
         }
-        if std::fs::remove_dir(&d).is_ok() {
+        if std::fs::remove_dir(exact(&d)).is_ok() {
             rec.removed.push(d);
         }
     }
@@ -514,11 +515,12 @@ pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
     let mut dirs = rec.removed.clone();
     dirs.sort_by_key(|d| d.components().count());
     for d in &dirs {
-        std::fs::create_dir_all(d)?;
+        std::fs::create_dir_all(exact(d))?;
     }
     let mut failed = 0usize;
     for (old, new) in rec.moves.iter().rev() {
-        if std::fs::symlink_metadata(old).is_ok() || std::fs::symlink_metadata(new).is_err() {
+        let (old, new) = (exact(old), exact(new));
+        if std::fs::symlink_metadata(&old).is_ok() || std::fs::symlink_metadata(&new).is_err() {
             failed += 1;
             continue;
         }
@@ -537,6 +539,7 @@ pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
 pub(crate) fn reflatten(rec: &Flattened) -> anyhow::Result<bool> {
     let mut failed = 0usize;
     for (old, new) in &rec.moves {
+        let (old, new) = (exact(old), exact(new));
         if new.exists() || !old.exists() || std::fs::rename(old, new).is_err() {
             failed += 1;
         }
@@ -544,7 +547,7 @@ pub(crate) fn reflatten(rec: &Flattened) -> anyhow::Result<bool> {
     let mut dirs = rec.removed.clone();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
-        let _ = std::fs::remove_dir(&d);
+        let _ = std::fs::remove_dir(exact(&d));
     }
     anyhow::ensure!(failed == 0, "{failed} {}", t!("dosya taşınamadı"));
     Ok(true)
@@ -1727,7 +1730,7 @@ impl FolderView {
                     let clash = cx
                         .background_spawn(async move {
                             let case_only = src.to_string_lossy().to_lowercase() == dst.to_string_lossy().to_lowercase();
-                            !case_only && std::fs::symlink_metadata(&dst).is_ok()
+                            !case_only && std::fs::symlink_metadata(exact(&dst)).is_ok()
                         })
                         .await;
                     if clash {
@@ -2285,7 +2288,7 @@ pub(crate) fn write_pasted(what: Pasted, dir: PathBuf, cx: &App) -> Task<anyhow:
         };
         let stem = pasted_stem(label, chrono::Local::now().naive_local());
         let path = fileops::unique_name(&dir, &stem, ext);
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))?;
+        std::fs::OpenOptions::new().write(true).create_new(true).open(exact(&path)).and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))?;
         anyhow::Ok(path)
     })
 }
@@ -2956,6 +2959,28 @@ mod tests {
         assert!(unflatten(&rec).unwrap());
         assert_eq!(listing(&root), before);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Two folders whose names Windows' plain paths take for one: the files of both come up, and go back where they were.
+    #[cfg(windows)]
+    #[test]
+    fn flatten_tells_a_folder_with_a_dot_at_its_end_from_the_one_beside_it() {
+        let root = std::env::temp_dir().join(format!("rf-flatten-dot-{}", std::process::id()));
+        let verbatim = std::path::PathBuf::from(format!(r"\\?\{}", root.display()));
+        let _ = std::fs::remove_dir_all(&verbatim);
+        let files = [verbatim.join(r"Studio Inc.\dot.txt"), verbatim.join(r"Studio Inc\plain.txt")];
+        for f in &files {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"x").unwrap();
+        }
+        let t = fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        let mut rec = Flattened::default();
+        assert!(flatten(&root, &t, &mut rec).unwrap());
+        assert_eq!(listing(&root).len(), 2, "both files and no folder");
+        assert!(root.join("dot.txt").is_file() && root.join("plain.txt").is_file());
+        assert!(unflatten(&rec).unwrap());
+        assert!(files.iter().all(|f| f.is_file()));
+        std::fs::remove_dir_all(&verbatim).unwrap();
     }
 
     #[test]

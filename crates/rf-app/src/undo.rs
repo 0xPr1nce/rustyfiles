@@ -371,7 +371,7 @@ fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mu
 /// The pairs whose item is at its new place on the disk and no longer at its old one: what an Undo or a Redo that skips some of its
 /// items did move.
 pub(crate) fn arrived(pairs: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
-    let there = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
+    let there = |p: &PathBuf| std::fs::symlink_metadata(rf_win::wide::exact(p)).is_ok();
     pairs.into_iter().filter(|(from, to)| there(to) && !there(from)).collect()
 }
 
@@ -400,7 +400,7 @@ fn rename_one(title: &str, from: PathBuf, to: PathBuf, cx: &mut App) {
     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut replay = RenameReplay::default();
     start_rename(cx, format!("{title} {name}"), move |_| {
-        let r = rf_win::fileops::rename(&from, &name);
+        let r = rf_win::fileops::rename_back(&from, &name);
         if matches!(r, Ok(true)) {
             replay.renamed(UndoOp::Renamed { from: from.clone(), to: to.clone() });
             (vec![(from, to)], r)

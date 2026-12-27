@@ -485,6 +485,7 @@ pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Resul
 
 pub(crate) fn download_checked(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<crate::sftp::Fetched> {
     let u = parsed(url)?;
+    crate::fileops::refuse_look_alike(dest_dir).map_err(std::io::Error::other)?;
     let raw_name = u.path.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("ftp");
     let local = download_target(dest_dir, raw_name)?;
     let (_s, conn) = connect(&u)?;
@@ -534,6 +535,8 @@ fn put_tree(local: &Path, dir_url: &str, name: &str, skipped: &mut crate::sftp::
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("FTP upload: {name}: not a name in one folder")));
     }
+    // (taken as written, as the delete after a move takes it: `Studio Inc` went up as `Studio Inc.`, which was then deleted here)
+    let local = &*crate::wide::exact(local);
     if !local.is_dir() {
         return upload_as(local, dir_url, name);
     }
@@ -924,6 +927,68 @@ mod tests {
         }
         // an address typed with a password of its own is tried as typed
         assert!(connect(&parsed(&format!("ftp://me:bad@127.0.0.1:{port}/d")).unwrap()).is_err());
+    }
+
+    /// A server that takes every upload and keeps the text of the files.
+    fn upload_server() -> (u16, std::sync::Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let got = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let kept = got.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let kept = kept.clone();
+                std::thread::spawn(move || {
+                    let mut out = s.try_clone().unwrap();
+                    let data = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    let p = data.local_addr().unwrap().port();
+                    let _ = out.write_all(b"220 hi\r\n");
+                    for line in BufReader::new(s).lines().map_while(Result::ok) {
+                        let answer = match line.split(' ').next().unwrap_or_default() {
+                            "USER" => "331 password please".to_string(),
+                            "PASS" => "230 in".into(),
+                            "TYPE" => "200 ok".into(),
+                            "CWD" => "250 ok".into(),
+                            "PWD" => "257 \"/\"".into(),
+                            "MKD" => "257 made".into(),
+                            "PASV" => format!("227 Entering Passive Mode (127,0,0,1,{},{})", p >> 8, p & 255),
+                            "STOR" => {
+                                let _ = out.write_all(b"150 send\r\n");
+                                let mut text = String::new();
+                                data.accept().unwrap().0.read_to_string(&mut text).unwrap();
+                                kept.lock().unwrap().push(text);
+                                "226 done".into()
+                            }
+                            _ => "500 no".into(),
+                        };
+                        if out.write_all(format!("{answer}\r\n").as_bytes()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (port, got)
+    }
+
+    /// A move deletes the item here once it is up: what went up has to be that item.
+    #[test]
+    fn a_name_with_a_dot_or_a_space_at_its_end_is_uploaded_and_not_the_one_beside_it() {
+        crate::wide::twins::Twins::each("ftp", |t| {
+            let (port, got) = upload_server();
+            let url = format!("ftp://127.0.0.1:{port}/up");
+            let texts = || {
+                let mut texts = std::mem::take(&mut *got.lock().unwrap());
+                texts.sort();
+                texts
+            };
+            upload_tree(&t.picked, &url).unwrap();
+            assert_eq!(texts(), ["picked"]);
+            // both of them in a folder that goes up whole
+            upload_tree(&t.dir, &url).unwrap();
+            assert_eq!(texts(), ["beside", "picked"]);
+        });
     }
 
     /// Needs a local server: `python -m pyftpdlib -p 2121 -d <dir>` and RF_FTP_TEST=ftp://127.0.0.1:2121
