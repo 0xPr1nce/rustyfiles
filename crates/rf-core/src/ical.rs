@@ -214,9 +214,12 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
         let span = match (e.start, e.end_day) {
             (When::Day(s), Some(end)) => (end - s).num_days().clamp(1, MAX_SPAN_DAYS),
             _ => match e.end.map(|end| end.local(offset_minutes)) {
-                // (one that ends at midnight is not on the day that begins then)
-                Some((end, at)) => ((end - first_day).num_days() + i64::from(at != Some(NaiveTime::MIN))).clamp(1, MAX_SPAN_DAYS),
-                None => 1,
+                // (one shorter than a day is on the day it begins only: a party until 02:00 is not "all day" tomorrow; and one that ends at
+                // midnight is not on the day that begins then)
+                Some((end, at)) if end.and_time(at.unwrap_or(NaiveTime::MIN)) - first_day.and_time(time.unwrap_or(NaiveTime::MIN)) >= Duration::days(1) => {
+                    ((end - first_day).num_days() + i64::from(at != Some(NaiveTime::MIN))).clamp(1, MAX_SPAN_DAYS)
+                }
+                _ => 1,
             },
         };
         let mut push = |start: NaiveDate| {
@@ -559,7 +562,8 @@ BEGIN:VEVENT\nSUMMARY:monthly on the 31st\nDTSTART;VALUE=DATE:20260131\nRRULE:FR
         let text = "BEGIN:VEVENT\nSUMMARY:fair\nDTSTART:20261204T090000\nDTEND:20261206T170000\nEND:VEVENT\n\
 BEGIN:VEVENT\nSUMMARY:party\nDTSTART:20261210T200000\nDTEND:20261211T000000\nEND:VEVENT\n\
 BEGIN:VEVENT\nSUMMARY:flight\nDTSTART:20261220T200000Z\nDTEND:20261220T223000Z\nEND:VEVENT\n\
-BEGIN:VEVENT\nSUMMARY:camp\nDTSTART:20261201T180000\nDTEND:20261202T100000\nRRULE:FREQ=WEEKLY;COUNT=2\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:night\nDTSTART:20261212T220000\nDTEND:20261213T020000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:camp\nDTSTART:20261201T180000\nDTEND:20261202T180000\nRRULE:FREQ=WEEKLY;COUNT=2\nEND:VEVENT\n\
 BEGIN:VEVENT\nSUMMARY:broken\nDTSTART:20261225T180000\nDTEND:20261224T100000\nEND:VEVENT\n";
         let events = parse(text);
         let of = |name: &str, offset: i32| {
@@ -570,7 +574,8 @@ BEGIN:VEVENT\nSUMMARY:broken\nDTSTART:20261225T180000\nDTEND:20261224T100000\nEN
         assert_eq!(of("fair", 0), [(4, at("09:00")), (5, None), (6, None)]);
         assert_eq!(of("party", 0), [(10, at("20:00"))], "it ends as the next day begins");
         assert_eq!(of("flight", 0), [(20, at("20:00"))]);
-        assert_eq!(of("flight", 180), [(20, at("23:00")), (21, None)], "past midnight on this PC");
+        assert_eq!(of("flight", 180), [(20, at("23:00"))], "past midnight on this PC, and still one evening");
+        assert_eq!(of("night", 0), [(12, at("22:00"))]);
         assert_eq!(of("camp", 0), [(1, at("18:00")), (2, None), (8, at("18:00")), (9, None)]);
         assert_eq!(of("broken", 0), [(25, at("18:00"))]);
     }
