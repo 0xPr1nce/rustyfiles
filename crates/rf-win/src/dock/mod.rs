@@ -110,6 +110,7 @@ pub mod linkicon;
 pub mod magnify;
 pub mod model;
 pub mod monitors;
+mod msilink;
 pub mod ownpins;
 pub mod panel;
 pub mod pinorder;
