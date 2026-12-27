@@ -233,6 +233,7 @@ pub mod ctxmenu {
         Items(Vec<PathBuf>),
         One(PathBuf),
         Background(PathBuf),
+        Desktop(PathBuf),
     }
 
     pub fn parse_label(s: &str) -> (String, Option<String>, Option<char>) {

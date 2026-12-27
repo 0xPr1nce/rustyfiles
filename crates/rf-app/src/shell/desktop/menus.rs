@@ -56,6 +56,9 @@ const HIDDEN_VERBS: &[&str] = &[
     "windows.share",
     "openas",
     "newfolder",
+    // (the empty desktop's own rows of ours, "Görüntü ayarları" and "Kişiselleştir")
+    "display",
+    "personalize",
     "{9f156763-7844-4dc4-b2b1-901f640f5155}",
 ];
 
@@ -243,6 +246,7 @@ impl DesktopView {
                         ShellTarget::One(p) => rf_win::ctxmenu::show_for_one(owner, p, pt, shift, &[]),
                         ShellTarget::Items(paths) => rf_win::ctxmenu::show_for_items(owner, paths, pt, shift, &[]),
                         ShellTarget::Background(dir) => rf_win::ctxmenu::show_for_background(owner, dir, pt, shift, &[]),
+                        ShellTarget::Desktop(dir) => rf_win::ctxmenu::show_for_desktop(owner, dir, pt, shift, &[], &[]),
                     };
                     if let Err(e) = &r {
                         log::warn!("desktop native item menu: {e:#}");
@@ -351,7 +355,7 @@ impl DesktopView {
                 let (subs, does) = classic_subs(&ctx, &LayoutNow { size, room, sort: sort.key, descending: sort.descending, align, auto, shown });
                 let (tx, rx) = oneshot::channel();
                 rf_win::sta::run_menu(move |owner| {
-                    let r = rf_win::ctxmenu::show_for_background_with(owner, &dir, pt, shift, &extra, &subs);
+                    let r = rf_win::ctxmenu::show_for_desktop(owner, &dir, pt, shift, &extra, &subs);
                     if let Err(e) = &r {
                         log::warn!("desktop native background menu: {e:#}");
                     }
@@ -446,7 +450,7 @@ impl DesktopView {
         let view = fluent_menu::show_on_desktop(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
         let own = more_prefix(&ctx);
         match self.backend.as_ref().and_then(|b| b.target_dir()).filter(|_| !read_only) {
-            Some(dir) => self.load_shell(view.downgrade(), ShellTarget::Background(dir), true, own, cx),
+            Some(dir) => self.load_shell(view.downgrade(), ShellTarget::Desktop(dir), true, own, cx),
             None => {
                 let none = with_own(own.iter().map(|c| own_more_item(&me, c.clone())).collect(), self.shell_items_off());
                 view.update(cx, |m, cx| m.set_pending("more", none, cx));

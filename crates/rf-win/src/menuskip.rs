@@ -273,7 +273,7 @@ fn ask(clsid: &GUID, target: &ShellTarget) {
                 let array = match target {
                     ShellTarget::Items(items) => crate::pkgverbs::item_array(items)?,
                     ShellTarget::One(item) => crate::pkgverbs::item_array(std::slice::from_ref(item))?,
-                    ShellTarget::Background(dir) => crate::pkgverbs::item_array(std::slice::from_ref(dir))?,
+                    ShellTarget::Background(dir) | ShellTarget::Desktop(dir) => crate::pkgverbs::item_array(std::slice::from_ref(dir))?,
                 };
                 if let Ok(c) = made.cast::<IExplorerCommand>() {
                     let _ = c.GetState(&array, true);
@@ -287,6 +287,7 @@ fn ask(clsid: &GUID, target: &ShellTarget) {
                     ShellTarget::Items(items) => init.Initialize(None, &crate::ctxmenu::data_object_for(items)?, None)?,
                     ShellTarget::One(item) => init.Initialize(None, &crate::ctxmenu::data_object_for(std::slice::from_ref(item))?, None)?,
                     ShellTarget::Background(dir) => init.Initialize(Some(crate::ctxmenu::parse(dir)?.0), None, None)?,
+                    ShellTarget::Desktop(_) => init.Initialize(Some(crate::ctxmenu::desktop_root()?.0), None, None)?,
                 }
             }
             let menu: IContextMenu = made.cast()?;
@@ -308,6 +309,7 @@ fn ask(clsid: &GUID, target: &ShellTarget) {
 fn classes(target: &ShellTarget) -> Vec<String> {
     let item = match target {
         ShellTarget::Background(_) => return vec![r"Directory\Background".into()],
+        ShellTarget::Desktop(_) => return vec![r"Directory\Background".into(), "DesktopBackground".into()],
         ShellTarget::Items(items) => items.first().cloned().unwrap_or_default(),
         ShellTarget::One(item) => item.clone(),
     };

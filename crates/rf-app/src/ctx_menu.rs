@@ -3281,7 +3281,7 @@ fn tidy(items: Vec<ShellItem>) -> Vec<ShellItem> {
 /// The item's own names, which programs write into their commands, as the file list's menu takes them out (`variable_names`).
 pub(crate) fn names_of_target(target: &ShellTarget) -> Vec<String> {
     match target {
-        ShellTarget::One(p) | ShellTarget::Background(p) => variable_names(std::slice::from_ref(p), p.parent().unwrap_or(p)),
+        ShellTarget::One(p) | ShellTarget::Background(p) | ShellTarget::Desktop(p) => variable_names(std::slice::from_ref(p), p.parent().unwrap_or(p)),
         ShellTarget::Items(list) => variable_names(list, list.first().and_then(|p| p.parent()).unwrap_or(std::path::Path::new(""))),
     }
 }
