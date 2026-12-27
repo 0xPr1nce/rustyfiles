@@ -822,8 +822,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Simulate a name becoming occupied after planning, even on a case-sensitive
-    /// test filesystem. The real exFAT lookup returns the earlier file via either spelling.
     #[test]
     fn both_are_kept_when_the_name_has_no_room_for_a_number() {
         let d = scratch("long-both");
@@ -838,6 +836,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Simulate a name becoming occupied after planning, even on a case-sensitive
+    /// test filesystem. The real exFAT lookup returns the earlier file via either spelling.
     #[test]
     fn a_late_arrival_is_kept_and_undo_records_the_actual_name() {
         let d = scratch("late-arrival");
