@@ -1512,6 +1512,83 @@ pub fn addresses_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::p
     }
 }
 
+/// A list of pinned folders in the settings: the project it belongs to (`None`: outside the projects) and its group there
+/// (`None`: the pins themselves).
+type PinList = (Option<String>, Option<String>);
+
+/// Every list of pinned folders in the settings, those of the projects that are not open included.
+fn pin_lists(s: &mut crate::settings::Settings) -> Vec<(PinList, &mut Vec<PathBuf>)> {
+    let open = s.project_open.clone();
+    let mut sets = vec![(open.clone(), s.pinned.as_mut(), &mut s.sidebar_groups)];
+    if open.is_some() {
+        sets.push((None, s.projects_outside_pinned.as_mut(), &mut s.projects_outside_groups));
+    }
+    // (what the open project had when it was opened is not looked at: its folders are in `pinned` now)
+    sets.extend(s.projects.iter_mut().filter(|p| Some(&p.name) != open.as_ref()).map(|p| (Some(p.name.clone()), Some(&mut p.pinned), &mut p.groups)));
+    let mut lists = Vec::new();
+    for (project, pins, groups) in sets {
+        lists.extend(pins.map(|pins| ((project.clone(), None), pins)));
+        lists.extend(groups.iter_mut().map(|g| ((project.clone(), Some(g.name.clone())), &mut g.folders)));
+    }
+    lists
+}
+
+/// The pins on a deleted folder and inside it, with their places in their lists and the names given to them.
+struct DroppedPins {
+    folder: PathBuf,
+    pins: Vec<(PinList, usize, PathBuf)>,
+    names: Vec<(PathBuf, String)>,
+}
+
+/// The pins that went with the folders deleted since the start, for an Undo of the delete (which is not kept longer either).
+static DROPPED: parking_lot::Mutex<Vec<DroppedPins>> = parking_lot::Mutex::new(Vec::new());
+
+/// The pins of `folders`, which are being deleted, leave the sidebar; [`pins_return`] brings them back.
+pub fn pins_drop(cx: &mut App, folders: &[PathBuf]) {
+    for folder in folders {
+        let dropped = dropped_pins(&mut cx.global::<crate::settings::Settings>().clone(), folder);
+        pins_follow(cx, folder, None);
+        if let Some(dropped) = dropped {
+            let mut all = DROPPED.lock();
+            all.retain(|d| d.folder != *folder);
+            all.push(dropped);
+        }
+    }
+}
+
+/// The pins of `folders`, whose delete was undone, come back to where they were.
+pub fn pins_return(cx: &mut App, folders: &[PathBuf]) {
+    let back: Vec<DroppedPins> = DROPPED.lock().extract_if(.., |d| folders.contains(&d.folder)).collect();
+    if !back.is_empty() {
+        crate::settings::update(cx, move |s| back.iter().rev().for_each(|d| put_back(s, d)));
+    }
+}
+
+fn dropped_pins(s: &mut crate::settings::Settings, folder: &std::path::Path) -> Option<DroppedPins> {
+    let names = s.pinned_names.iter().filter(|(p, _)| p.starts_with(folder)).cloned().collect();
+    let mut pins = Vec::new();
+    for (list, folders) in pin_lists(s) {
+        pins.extend(folders.iter().enumerate().filter(|(_, p)| p.starts_with(folder)).map(|(i, p)| (list.clone(), i, p.clone())));
+    }
+    (!pins.is_empty()).then(|| DroppedPins { folder: folder.to_path_buf(), pins, names })
+}
+
+/// A list or a group that is gone meanwhile stays gone, and a folder pinned again meanwhile stays where it is.
+fn put_back(s: &mut crate::settings::Settings, dropped: &DroppedPins) {
+    for (list, folders) in pin_lists(s) {
+        for (_, i, p) in dropped.pins.iter().filter(|(l, ..)| *l == list) {
+            if !folders.contains(p) {
+                folders.insert((*i).min(folders.len()), p.clone());
+            }
+        }
+    }
+    for (p, name) in &dropped.names {
+        if !s.pinned_names.iter().any(|(q, _)| q == p) {
+            s.pinned_names.push((p.clone(), name.clone()));
+        }
+    }
+}
+
 fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
     let mut after = cx.global::<crate::settings::Settings>().clone();
     if follow_in(&mut after, from, to) {
@@ -1791,6 +1868,38 @@ mod pins_follow_tests {
         assert_eq!(s.pinned_names, [(p("b"), "First".to_string())]);
         assert_eq!(s.sidebar_groups[0].folders, [p("a"), p("2")]);
         assert!(!super::follow_together(&mut s, &[(p("x"), p("y"))]), "nothing of it is pinned");
+    }
+
+    #[test]
+    fn pins_come_back_to_their_places_when_a_delete_is_undone() {
+        let p = |name: &str| Path::new("top").join(name);
+        let group = |folders| rf_settings::SidebarGroup { name: "g".into(), folders, folded: false };
+        let mut s = crate::settings::Settings {
+            pinned: Some(vec![p("a"), p("b"), p("a").join("inner"), p("c")]),
+            pinned_names: vec![(p("a"), "First".into())],
+            sidebar_groups: vec![group(vec![p("c"), p("a")])],
+            project_open: Some("open".into()),
+            projects_outside_pinned: Some(vec![p("b"), p("a")]),
+            projects: vec![rf_settings::Project { name: "other".into(), color: 0, pinned: vec![p("a")], groups: Vec::new() }],
+            ..Default::default()
+        };
+        let before = s.clone();
+        let mut delete = |s: &mut crate::settings::Settings, name: &str| {
+            let dropped = super::dropped_pins(s, &p(name)).expect("it is pinned");
+            assert!(super::follow_in(s, &p(name), None));
+            dropped
+        };
+        let dropped = [delete(&mut s, "a"), delete(&mut s, "b")];
+        assert_eq!((&s.pinned, s.pinned_names.len()), (&Some(vec![p("c")]), 0));
+        assert!(super::dropped_pins(&mut s, &p("x")).is_none());
+        dropped.iter().rev().for_each(|d| super::put_back(&mut s, d));
+        // (a second time changes nothing)
+        dropped.iter().rev().for_each(|d| super::put_back(&mut s, d));
+        assert_eq!(s.pinned, before.pinned);
+        assert_eq!(s.pinned_names, before.pinned_names);
+        assert_eq!(s.sidebar_groups[0].folders, before.sidebar_groups[0].folders);
+        assert_eq!(s.projects_outside_pinned, before.projects_outside_pinned);
+        assert_eq!(s.projects[0].pinned, before.projects[0].pinned);
     }
 }
 
