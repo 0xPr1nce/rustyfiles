@@ -3346,6 +3346,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::MousePointer,
+        t!("Geniş pencerelerde fare tekerleğiyle sekme değiştir"),
+        Some(t!("Geniş ve ekranı kaplayan pencerelerde sekme çubuğu üzerinde tekerleği çevirmek çubuğu kaydırmak yerine sekmeler arasında geçer. Dar pencerelerde tekerlek her zaman sekmeler arasında geçer.")),
+        sw("tab-wheel-switch", p, s.tab_wheel_switch, |s, v| s.tab_wheel_switch = v),
+    ));
+    v.push(card(
+        p,
         L::TextCursorInput,
         t!("Yeni sekmede adres çubuğuna yaz"),
         Some(t!("Ctrl+T ve + düğmesi: bir yolu hemen yazabilir ya da yapıştırabilirsiniz")),
