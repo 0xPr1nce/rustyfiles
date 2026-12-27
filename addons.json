@@ -671,6 +671,46 @@
       }
     },
     {
+      "id": "rfglide",
+      "name": "Glide",
+      "version": "1.6.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "Batyan45",
+      "experimental": true,
+      "source": "https://github.com/Batyan45/glide",
+      "files": {
+        "x64": {
+          "url": "https://github.com/Batyan45/glide/releases/download/v1.6.1/rfglide-1.6.1-x64.zip",
+          "sha256": "0fbc31ca079f81459826d689c5bdcd6ba0a63f426bf5b4b100f9fcda80a9065f",
+          "size": 723098
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/Batyan45/glide/releases/download/v1.6.1/Glide.ico",
+      "screenshots": [
+        "https://github.com/Batyan45/glide/releases/download/v1.6.1/gestures.png",
+        "https://github.com/Batyan45/glide/releases/download/v1.6.1/desktops.png",
+        "https://github.com/Batyan45/glide/releases/download/v1.6.1/sensitivity.png",
+        "https://github.com/Batyan45/glide/releases/download/v1.6.1/general.png"
+      ],
+      "summary": "Three- and four-finger gestures for Windows Precision Touchpads.",
+      "description": "Show the desktop, restore windows and switch apps when RustyFiles replaces Explorer. Glide processes touchpad input locally and sends no data over the network.",
+      "usage": "Choose Open to configure gestures or return to settings. Test mode pauses Glide actions. System gestures stay active. You can enable the tray icon in General.",
+      "locales": {
+        "ru-RU": {
+          "summary": "Жесты тремя и четырьмя пальцами на сенсорной панели Windows Precision Touchpad.",
+          "description": "Показывайте рабочий стол, возвращайте окна и переключайте приложения, когда RustyFiles заменяет Проводник. Glide обрабатывает жесты локально и не отправляет данные по сети.",
+          "usage": "Нажмите «Открыть», чтобы настроить жесты или вернуться к настройкам. В режиме проверки действуют только системные жесты и другие обработчики. Значок в трее можно включить в разделе «Общие»."
+        },
+        "tr": {
+          "summary": "Windows Precision Touchpad için üç ve dört parmak hareketleri.",
+          "description": "Dosya Gezgini yerine RustyFiles kullanırken masaüstünü gösterin, pencereleri geri getirin ve uygulamalar arasında geçiş yapın. Glide hareketleri bilgisayarınızda işler ve ağ üzerinden veri göndermez.",
+          "usage": "Hareketleri ayarlamak veya ayarlara dönmek için Aç düğmesine basın. Test modunda Windows hareketleri etkin kalır. Sistem tepsisi simgesini Genel bölümünde açabilirsiniz."
+        }
+      }
+    },
+    {
       "id": "obriva",
       "name": "Obriva",
       "version": "0.1.2",
