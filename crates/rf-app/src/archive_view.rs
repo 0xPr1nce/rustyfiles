@@ -998,13 +998,18 @@ fn extract_items_with(
             continue;
         }
         let Some((a, inner)) = split(p) else { continue };
-        // an item inside a nested archive comes out of the nested archive copy (issue 2973).
-        // The nested archive itself still comes out of the outer one as the file it is.
-        let (ra, rinner) = resolved_with(a.clone(), inner.clone(), cancelled);
+        // Resolve only the containing folder (issue 2973). In A.zip/B.zip/C.zip, C.zip is a file
+        // to copy out of B.zip. Entering C.zip too lost its parent and left us looking in A.zip.
+        let (a, inner) = match (inner.parent(), inner.file_name()) {
+            (Some(parent), Some(name)) => {
+                let (archive, folder) = resolved_with(a, parent.to_path_buf(), cancelled);
+                (archive, folder.join(name))
+            }
+            _ => (a, inner),
+        };
         if cancelled() {
             return Err(rf_archive::Cancelled.into());
         }
-        let (a, inner) = if rinner.as_os_str().is_empty() { (a, inner) } else { (ra, rinner) };
         match groups.iter_mut().find(|g| g.0 == a) {
             Some(g) => {
                 g.1.push(i);
@@ -1834,6 +1839,11 @@ mod tests {
         let (arc, inner) = split(&place).unwrap();
         let (real, rest) = resolved(arc, inner);
         assert_eq!(names(list_inside(&real, &rest).unwrap()), ["deep.txt"]);
+        // C.zip itself copies out of B.zip, alongside an ordinary file from the same level.
+        let got = extract_items(&[place, a.join("B.zip").join("mid.txt")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(got[0].file_name().unwrap(), "C.zip");
+        assert_eq!(std::fs::read(&got[0]).unwrap(), std::fs::read(&real).unwrap());
+        assert_eq!(std::fs::read(&got[1]).unwrap(), b"mid");
         // and a file at the bottom copies out
         let got = extract_items(&[a.join("B.zip").join("C.zip").join("deep.txt")], &|| false, &mut |_| {}).unwrap();
         assert_eq!(std::fs::read(&got[0]).unwrap(), b"deep");
