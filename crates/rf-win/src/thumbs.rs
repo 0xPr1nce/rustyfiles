@@ -1127,6 +1127,10 @@ impl PictureRefresh {
 
 static REFRESHED: Mutex<Option<std::collections::HashMap<String, Arc<PictureRefresh>>>> = Mutex::new(None);
 static REFRESH_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// How many folders [`REFRESHED`] remembers. Past that it starts anew and every folder counts as refreshed at that moment
+/// ([`REFRESH_FLOOR`]): a picture made before it is made once more, and none that is out of date is shown.
+const REFRESHED_LIMIT: usize = 4096;
+static REFRESH_FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 thread_local! {
     // Scrolling a folder reuses one snapshot without taking a lock or allocating per tile.
     static REFRESH_GEN_CACHE: RefCell<(u64, PathBuf, Option<Arc<PictureRefresh>>)> = const { RefCell::new((0, PathBuf::new(), None)) };
@@ -1146,7 +1150,14 @@ pub fn refresh_pictures_of(dir: &Path) {
 /// Bound the exceptions per folder by falling back to one folder refresh after a large batch.
 pub fn refresh_named_pictures(dir: &Path, names: &[Arc<str>]) {
     let mut map = REFRESHED.lock();
-    let entry = map.get_or_insert_with(Default::default).entry(refresh_path_key(dir)).or_default();
+    let map = map.get_or_insert_with(Default::default);
+    let key = refresh_path_key(dir);
+    if map.len() >= REFRESHED_LIMIT && !map.contains_key(&key) {
+        map.clear();
+        REFRESH_FLOOR.store((REFRESH_EPOCH.fetch_add(1, Ordering::Release).wrapping_add(1) as u32).max(1), Ordering::Release);
+    }
+    let folder = REFRESH_FLOOR.load(Ordering::Acquire);
+    let entry = map.entry(key).or_insert_with(|| Arc::new(PictureRefresh { folder, ..Default::default() }));
     let generation = (REFRESH_EPOCH.fetch_add(1, Ordering::Release).wrapping_add(1) as u32).max(1);
     if names.is_empty() || entry.files.len() + names.len() > 1024 {
         *entry = Arc::new(PictureRefresh { folder: generation, ..Default::default() });
@@ -1165,7 +1176,7 @@ pub fn picture_generation(dir: &Path, name: &str) -> u32 {
     if epoch == 0 { return 0; }
     if let Ok(Some(cached)) = REFRESH_GEN_CACHE.try_with(|cell| {
         let c = cell.borrow();
-        (c.0 == epoch && c.1.as_path() == dir).then(|| c.2.as_ref().map_or(0, |s| s.generation(name)))
+        (c.0 == epoch && c.1.as_path() == dir).then(|| c.2.as_ref().map_or_else(|| REFRESH_FLOOR.load(Ordering::Acquire), |s| s.generation(name)))
     }) {
         return cached;
     }
@@ -1174,7 +1185,7 @@ pub fn picture_generation(dir: &Path, name: &str) -> u32 {
         let snap = REFRESH_EPOCH.load(Ordering::Acquire);
         (map.as_ref().and_then(|m| m.get(&refresh_path_key(dir)).cloned()), snap)
     };
-    let generation = state.as_ref().map_or(0, |s| s.generation(name));
+    let generation = state.as_ref().map_or_else(|| REFRESH_FLOOR.load(Ordering::Acquire), |s| s.generation(name));
     let _ = REFRESH_GEN_CACHE.try_with(|cell| {
         let mut c = cell.borrow_mut();
         c.0 = snap_epoch;
