@@ -40,6 +40,7 @@ pub fn collect(paths: &[PathBuf]) -> anyhow::Result<(Vec<Item>, Vec<Option<PathB
         let name = std::iter::once(own.clone()).chain((2..).map(|n| numbered(&own, n))).find(|n| used.insert(folded(n))).unwrap_or(own);
         walk(p, &name, &mut items, &mut sources)?;
     }
+    anyhow::ensure!(!items.is_empty() || paths.is_empty(), "there is no file to send");
     Ok((items, sources))
 }
 
@@ -65,9 +66,12 @@ fn walk(path: &Path, rel: &str, items: &mut Vec<Item>, sources: &mut Vec<Option<
             let child_rel = format!("{rel}/{}", c.file_name().to_string_lossy());
             walk(&c.path(), &child_rel, items, sources)?;
         }
-    } else {
+    } else if meta.is_file() {
         items.push(Item { path: rel, size: meta.len(), mode: mode_of(&meta), mtime, ..Default::default() });
         sources.push(Some(path.to_path_buf()));
+    } else {
+        // (reading a pipe waits for a program to write to it, and a socket cannot be opened at all: neither is a file to send)
+        log::info!("nearby: {} is no file; left out", path.display());
     }
     Ok(())
 }
@@ -1017,6 +1021,20 @@ mod tests {
         assert_eq!(t[1], dir.path().join("pics (2)").join("1.jpg"));
         assert_eq!(t[2], dir.path().join("pics (2)").join("sub").join("2.jpg"));
         assert_eq!(t[3], dir.path().join("new.bin"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_in_a_folder_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), b"x").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(folder.join("s")).unwrap();
+        let (items, sources) = collect(&[folder.clone()]).unwrap();
+        assert_eq!(items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["project/a.txt"]);
+        assert_eq!(sources, [Some(folder.join("a.txt"))]);
+        assert!(collect(&[folder.join("s")]).is_err(), "nothing to send");
     }
 
     #[test]
