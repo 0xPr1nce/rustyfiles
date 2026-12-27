@@ -169,7 +169,13 @@ pub fn markdown(doc: &Document, notes: &mut Vec<String>) -> String {
 
 fn md_lines(blocks: &[Block], pictures: &mut usize, tight: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for b in blocks {
+    // (two lists of one kind with nothing between them are one list in Markdown, unless the second has another mark)
+    let mut other_mark = false;
+    for (i, b) in blocks.iter().enumerate() {
+        other_mark = match (i.checked_sub(1).map(|p| &blocks[p]), b) {
+            (Some(Block::List { ordered: before, .. }), Block::List { ordered, .. }) if before == ordered => !other_mark,
+            _ => false,
+        };
         let lines: Vec<String> = match b {
             Block::Heading(level, s) => vec![format!("{} {}", "#".repeat((*level).clamp(1, 6) as usize), md_spans(s).replace("\\\n", " ").replace('\n', " "))],
             Block::Para(s) => md_spans(s).split('\n').enumerate().map(|(i, l)| if i == 0 || l.is_empty() { md_escape_start(l) } else { md_escape_start(l) }).collect(),
@@ -202,7 +208,12 @@ fn md_lines(blocks: &[Block], pictures: &mut usize, tight: bool) -> Vec<String> 
             Block::List { ordered, start, items } => {
                 let mut v = Vec::new();
                 for (n, item) in items.iter().enumerate() {
-                    let marker = if *ordered { format!("{}. ", *start as usize + n) } else { "- ".to_string() };
+                    let marker = match (*ordered, other_mark) {
+                        (true, false) => format!("{}. ", *start as usize + n),
+                        (true, true) => format!("{}) ", *start as usize + n),
+                        (false, false) => "- ".to_string(),
+                        (false, true) => "* ".to_string(),
+                    };
                     let mut inner = md_lines(item, pictures, true);
                     // (a list item's first line is written after the marker: its own start needs no escape from the marker's sake)
                     if inner.is_empty() {
@@ -848,6 +859,15 @@ mod tests {
         assert_eq!(lists.len(), 2, "a bulleted list and a numbered one");
         let Block::List { ordered: false, items, .. } = lists[0] else { panic!() };
         assert!(matches!(items[1].last(), Some(Block::List { ordered: true, items, .. }) if items.len() == 2), "the nested numbered list");
+    }
+
+    #[test]
+    fn two_lists_after_each_other_stay_two_in_markdown() {
+        let list = |ordered: bool, items: [&str; 2]| Block::List { ordered, start: 1, items: items.map(|t| vec![Block::Para(vec![Span::plain(t)])]).into() };
+        let blocks = vec![list(true, ["a", "b"]), list(true, ["c", "d"]), list(true, ["e", "f"]), list(false, ["g", "h"]), list(false, ["i", "j"])];
+        let md = markdown(&Document { blocks, ..Document::default() }, &mut Vec::new());
+        let sizes: Vec<usize> = doc_read::markdown(&md, None).blocks.iter().map(|b| if let Block::List { items, .. } = b { items.len() } else { panic!("{md}") }).collect();
+        assert_eq!(sizes, [2; 5], "{md}");
     }
 
     #[test]
