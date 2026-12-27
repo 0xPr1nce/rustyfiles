@@ -322,6 +322,34 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_word_list_goes_on_after_a_paragraph_and_another_begins_anew() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let item = |num: u32, level: u32, t: &str| format!("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{num}\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>");
+        let body = [item(1, 0, "a"), item(1, 1, "a1"), item(1, 0, "b"), "<w:p><w:r><w:t>note</w:t></w:r></w:p>".into(), item(1, 0, "c"), item(1, 1, "c1"), item(2, 0, "x"), item(2, 0, "y")].concat();
+        let level = |n: u32| format!("<w:lvl w:ilvl=\"{n}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/></w:lvl>");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/numbering.xml", o).unwrap();
+        write!(z, "<w:numbering {w}><w:abstractNum w:abstractNumId=\"7\">{}{}</w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"7\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"7\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num></w:numbering>", level(0), level(1)).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{body}</w:body></w:document>").unwrap();
+        let d = crate::doc_read::docx(&z.finish().unwrap().into_inner()).unwrap();
+        fn starts(blocks: &[Block], out: &mut Vec<(u32, usize)>) {
+            for b in blocks {
+                if let Block::List { start, items, .. } = b {
+                    out.push((*start, items.len()));
+                    items.iter().for_each(|i| starts(i, out));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        starts(&d.blocks, &mut found);
+        // a, b (with a1 inside) | c goes on as 3 (c1 inside begins at 1) | x, y begin at 1
+        assert_eq!(found, [(1, 2), (1, 1), (3, 1), (1, 1), (1, 2)], "{:?}", d.blocks);
+    }
+
+    #[test]
     fn a_file_is_converted_beside_itself_with_its_picture_and_never_over_another() {
         let dir = tmp("file");
         std::fs::write(dir.join("pic.png"), png(30, 20)).unwrap();
