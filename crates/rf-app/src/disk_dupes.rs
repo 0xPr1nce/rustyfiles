@@ -342,7 +342,7 @@ pub(crate) fn keep_in(files: &[Dup], folder: &Path) -> Option<Vec<bool>> {
     inside.iter().any(|&i| i).then(|| inside.iter().map(|&i| !i).collect())
 }
 
-/// The ticks with every protected copy left unticked ([`Dup::protected`]: under Windows, Program Files or ProgramData, in the bin,
+/// The ticks with every protected copy left unticked ([`Dup::protected`]: under Windows, Program Files, ProgramData or AppData, in the bin,
 /// or marked System): Windows and programs keep the same file in several places on purpose (System32 and WinSxS, driver store and
 /// the vendor's update cache, each program its own runtime), and a search of C: ticked them for the Recycle Bin (Discord,
 /// 2026-12-14: "i see a lot of system32 files selected"; #3251). A group whose copies are all protected has no tick at all, so it
