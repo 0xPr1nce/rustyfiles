@@ -67,13 +67,15 @@ pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending:
 pub fn startup() {
     let first = std::env::args().nth(1);
     // one value only: the settings are loaded properly later, with their side effects (a full parse here also delayed every forwarded launch)
-    let dismissed = crate::settings::Settings::dismissed_update_only();
-    // (a beta also asks: a nightly build from before it, downloaded earlier, must not be put over it, issue 6384)
-    let asks = dismissed.is_some() || (is_beta(env!("CARGO_PKG_VERSION")) && !is_nightly(env!("CARGO_PKG_VERSION")));
+    let (dismissed, channel) = crate::settings::Settings::update_choices_only();
+    set_update_channel(channel);
+    // (a beta also asks: a nightly build from before it, downloaded earlier, must not be put over it, issue 6384; and so does any copy
+    // with a test build waiting: it may be one from a channel the user has left since)
+    let asks = dismissed.is_some() || (is_beta(env!("CARGO_PKG_VERSION")) && !is_nightly(env!("CARGO_PKG_VERSION"))) || test_build_waits();
     let pending = asks.then(manager).flatten().and_then(|um| um.get_update_pending_restart()).map(|asset| asset.Version);
-    let older = pending.as_deref().is_some_and(older_than_this);
+    let refused = pending.as_deref().is_some_and(|v| !takes(v));
     VelopackApp::build()
-        .set_auto_apply_on_startup(!older && applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
+        .set_auto_apply_on_startup(!refused && applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
         // (an install registers nothing new by itself: what a new install may take over is asked in its first window, `ask_first_start`)
         .on_after_install_fast_callback(|_| after_install_or_update())
         .on_after_update_fast_callback(|_| {
@@ -149,6 +151,8 @@ fn before_uninstall() {
     // and "Open with" entries go first, while its program is there, then the folder (what a running add-on holds stays).
     crate::hyperdownload::unregister_host();
     if let Some(root) = crate::addons::root().filter(|r| !r.starts_with(crate::settings::local_data_dir().unwrap_or_default())) {
+        rf_win::shell::ensure_com();
+        crate::addons::remove_start_entries();
         let _ = std::fs::remove_dir_all(root);
     }
 }
@@ -352,9 +356,28 @@ fn older_than_this(offered: &str) -> bool {
     env!("RUSTYFILES_BUILT").parse().is_ok_and(|built| older_nightly(offered, env!("CARGO_PKG_VERSION"), built))
 }
 
-/// The downloaded update that waits for the restart, unless it is an [`older_nightly`] left from before this version.
+/// Whether the channel of the settings takes `version` in a copy of version `own` built at `built`. Pure.
+fn channel_takes(channel: crate::settings::UpdateChannel, version: &str, own: &str, built: i64) -> bool {
+    channel.effective(own).accepts(version) && !older_nightly(version, own, built)
+}
+
+/// [`channel_takes`] for this copy and the channel as it is now. Asked for a downloaded update too, not only for what the feed offers:
+/// one that was downloaded on Nightly still waited after the user went back to Stable, and the next restart installed it.
+fn takes(version: &str) -> bool {
+    channel_takes(update_channel(), version, env!("CARGO_PKG_VERSION"), env!("RUSTYFILES_BUILT").parse().unwrap_or(0))
+}
+
+/// Whether the folder of downloaded updates holds a test build, by its file names (a start waits for this: no package is opened).
+fn test_build_waits() -> bool {
+    let packages = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("packages")));
+    packages.and_then(|dir| std::fs::read_dir(dir).ok()).is_some_and(|files| {
+        files.flatten().any(|f| f.file_name().to_string_lossy().strip_suffix("-full.nupkg").is_some_and(|n| n.contains("-beta") || n.contains("-nightly")))
+    })
+}
+
+/// The downloaded update that waits for the restart, unless this copy does not take it (any more, see [`takes`]).
 fn waiting_update(um: &UpdateManager) -> Option<VelopackAsset> {
-    um.get_update_pending_restart().filter(|a| !older_than_this(&a.Version))
+    um.get_update_pending_restart().filter(|a| takes(&a.Version))
 }
 
 /// The two feeds of the Nightly channel as one. One that cannot be read leaves the other's releases, and only both failing is a
@@ -763,6 +786,7 @@ pub async fn redraw_while_busy(cx: &mut gpui::AsyncApp) {
 /// the window came back without the folders that were open (issue 3684). Deferred, so that the window whose button was pressed is
 /// not asked for its session while it handles the click.
 pub fn restart_to_update_saving(cx: &mut gpui::App) {
+    set_update_channel(cx.global::<crate::settings::Settings>().beta_updates);
     cx.defer(|cx| {
         crate::workspace::save_all_sessions(cx);
         // (the session is one window's tabs; this is all of them, issue 5132)
@@ -784,18 +808,17 @@ pub fn restart_to_update() {
         return;
     }
     let Some(um) = manager() else { return };
-    let pending = PENDING.lock().unwrap().clone();
+    // (the channel may have been changed since the download)
+    let pending = PENDING.lock().unwrap().clone().filter(|info| takes(&info.TargetFullRelease.Version));
+    let Some(asset) = pending.map(|info| info.TargetFullRelease).or_else(|| waiting_update(&um)) else {
+        log::info!("update: nothing that waits is for this channel");
+        set(State::Idle);
+        return;
+    };
     rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
     std::thread::sleep(Duration::from_millis(300));
     // the dock is its own process and holds the exe open too; the new version's start brings it back
     crate::dock::control::stop_for_update();
-    let asset = match pending {
-        Some(info) => info.TargetFullRelease.clone(),
-        None => match waiting_update(&um) {
-            Some(asset) => asset,
-            None => return,
-        },
-    };
     // our window with the installer's logo while Velopack applies the update silently (its own
     // box is a plain progress dialog); Velopack's box when that window couldn't start
     let splash = crate::update_splash::launch();

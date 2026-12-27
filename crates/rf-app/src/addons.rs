@@ -404,6 +404,23 @@ pub fn sync_start_entries_with(in_start: bool) {
     }
 }
 
+/// Takes the add-ons' Start menu entries and desktop shortcuts away: the uninstall deletes the programs they start. One that leads
+/// elsewhere is the user's own and stays.
+pub fn remove_start_entries() {
+    if keeps_own_folder() {
+        return;
+    }
+    let start = start_menu_dir();
+    for (id, name) in IN_START {
+        for link in [start.as_ref().map(|d| d.join(format!("{name}.lnk"))), desktop_link(id)].into_iter().flatten().filter(|l| l.is_file()) {
+            let target = rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default();
+            if start_entry_action(Some(&target), None, false, in_our_folders) == Some(false) {
+                let _ = std::fs::remove_file(&link);
+            }
+        }
+    }
+}
+
 pub(crate) fn dir_of(id: &str) -> Option<PathBuf> {
     // (an id from the list becomes a folder name: only plain names)
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {

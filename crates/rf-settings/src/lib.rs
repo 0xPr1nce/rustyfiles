@@ -4017,12 +4017,17 @@ impl Settings {
         Self::load_followed_with(false).map(|(s, _)| s)
     }
 
-    /// Only `dismissed_update`, for the first thing `main` does (`installer::startup`): it needs that one value, and reading it
-    /// through [`Settings::load_readonly`] cost a full parse of the file before the second launch even forwarded.
-    pub fn dismissed_update_only() -> Option<String> {
-        let text = rf_core::read_config(&path()?).ok()?;
-        let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-        table.get("dismissed_update")?.as_str().map(str::to_string)
+    /// Only `dismissed_update` and the update channel, for the first thing `main` does (`installer::startup`): it needs those two, and
+    /// reading them through [`Settings::load_readonly`] cost a full parse of the file before the second launch even forwarded.
+    pub fn update_choices_only() -> (Option<String>, UpdateChannel) {
+        let read = || -> Option<toml::Table> { toml::from_str(rf_core::read_config(&path()?).ok()?.trim_start_matches('\u{feff}')).ok() };
+        Self::update_choices(&read().unwrap_or_default())
+    }
+
+    /// The two in the settings file's table, under either name the channel has had.
+    pub fn update_choices(table: &toml::Table) -> (Option<String>, UpdateChannel) {
+        let channel = table.get("beta_updates").or_else(|| table.get("update_channel")).and_then(|v| v.clone().try_into().ok());
+        (table.get("dismissed_update").and_then(|v| v.as_str()).map(str::to_string), channel.unwrap_or_default())
     }
 
     /// [`Settings::load_readonly`] and the file as it was read (in the table form a save produces, before the migration): for a process
