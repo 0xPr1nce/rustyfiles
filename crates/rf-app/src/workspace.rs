@@ -13632,18 +13632,32 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
         return;
     }
+    let kind = crate::ops::drop_transfer(&sources, &dest, ctrl, shift);
+    transfer_dropped(cx, kind, sources, dest, after);
+}
+
+/// Copies or moves what another program let go, minding the ones that take their files back as soon as the drop returns: a folder
+/// window's drop and the desktop's (issue 6708: the desktop started the transfer by itself, and FileZilla left an empty folder).
+/// Call it while the drop is still going on.
+pub(crate) fn transfer_dropped(
+    cx: &mut App,
+    kind: rf_win::fileops::Transfer,
+    sources: Vec<PathBuf>,
+    dest: PathBuf,
+    after: impl FnOnce(Vec<PathBuf>, &mut App) + 'static,
+) {
     // FileZilla's and WinSCP's stand-in folder (issues 5064 and 4376): copied now, before the drop returns
-    if crate::ops::drop_transfer(&sources, &dest, ctrl, shift) == rf_win::fileops::Transfer::Copy
+    if kind == rf_win::fileops::Transfer::Copy
         && crate::status_center::copy_hook_stand_ins(&sources, &std::env::temp_dir())
         && let Some(arrived) = copy_stand_ins_now(&sources, &dest)
     {
-        after(arrived, cx);
+        // (later: the view that was dropped on is being updated now, and `after` updates it)
+        cx.defer(move |cx| after(arrived, cx));
         return;
     }
     let staged = staged_drop_dir(&sources, &std::env::temp_dir());
     let (sources, held) = hold_archiver_drop(sources, &std::env::temp_dir());
     let held = held.or(staged);
-    let kind = crate::ops::drop_transfer(&sources, &dest, ctrl, shift);
     let count = sources.len();
     crate::status_center::transfer_then(cx, kind, sources, dest, move |arrived, cx| {
         // what was kept for the transfer goes once every item has arrived (a Discord report, 2026-12-01: 20.7 GB of a game's
