@@ -549,7 +549,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Biên dịch từ mã nguồn</b></summary>
 
-Bạn cần [Rust](https://rustup.rs) 1.95 trở lên và Visual Studio Build Tools với workload
+Bạn cần [Rust](https://rustup.rs) 1.100 trở lên và Visual Studio Build Tools với workload
 "Desktop development with C++" (một thư viện phụ thuộc là zstd phải biên dịch mã C).
 
 ```powershell

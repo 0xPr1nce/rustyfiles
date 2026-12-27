@@ -544,7 +544,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>البناء من المصدر</b></summary>
 
-تحتاج إلى [Rust](https://rustup.rs) بالإصدار 1.95 أو أحدث وVisual Studio Build Tools مع
+تحتاج إلى [Rust](https://rustup.rs) بالإصدار 1.100 أو أحدث وVisual Studio Build Tools مع
 حزمة "Desktop development with C++" (إحدى الاعتماديات، zstd، تُصرَّف فيها شيفرة C).
 
 ```powershell

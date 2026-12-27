@@ -432,7 +432,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>从源代码构建</b></summary>
 
-你需要 1.95 或更高版本的 [Rust](https://rustup.rs)，以及带有“使用 C++ 的桌面开发”工作负载的 Visual Studio Build Tools
+你需要 1.100 或更高版本的 [Rust](https://rustup.rs)，以及带有“使用 C++ 的桌面开发”工作负载的 Visual Studio Build Tools
 （其中一个依赖项 zstd 需要编译 C 代码）。
 
 ```powershell

@@ -552,7 +552,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Zelf bouwen vanuit de broncode</b></summary>
 
-Je hebt [Rust](https://rustup.rs) 1.95 of nieuwer nodig en de Visual Studio Build Tools met de
+Je hebt [Rust](https://rustup.rs) 1.100 of nieuwer nodig en de Visual Studio Build Tools met de
 workload "Desktop development with C++" (één afhankelijkheid, zstd, compileert C-code).
 
 ```powershell

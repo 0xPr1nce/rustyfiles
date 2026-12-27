@@ -549,7 +549,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Compilare dal sorgente</b></summary>
 
-Ti servono [Rust](https://rustup.rs) 1.95 o più recente e Visual Studio Build Tools con il carico di lavoro
+Ti servono [Rust](https://rustup.rs) 1.100 o più recente e Visual Studio Build Tools con il carico di lavoro
 "Sviluppo di applicazioni desktop con C++" (una dipendenza, zstd, compila codice C).
 
 ```powershell

@@ -469,7 +469,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>Kaynaktan derleme</b></summary>
 
-Gereken şeyler: [Rust](https://rustup.rs) 1.95 veya daha yeni bir sürüm ve "Desktop development with C++" iş yükü içeren
+Gereken şeyler: [Rust](https://rustup.rs) 1.100 veya daha yeni bir sürüm ve "Desktop development with C++" iş yükü içeren
 Visual Studio Build Tools (bir bağımlılık, zstd, C kodu derler).
 
 ```powershell

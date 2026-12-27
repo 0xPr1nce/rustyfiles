@@ -553,7 +553,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Збирання з вихідного коду</b></summary>
 
-Потрібні [Rust](https://rustup.rs) 1.95 або новіший і Visual Studio Build Tools із
+Потрібні [Rust](https://rustup.rs) 1.100 або новіший і Visual Studio Build Tools із
 робочим навантаженням "Desktop development with C++" (одна залежність, zstd, компілює код на C).
 
 ```powershell

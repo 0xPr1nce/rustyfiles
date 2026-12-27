@@ -378,7 +378,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>ソースからのビルド</b></summary>
 
-[Rust](https://rustup.rs) 1.95 以降と、「C++ によるデスクトップ開発」ワークロードの付いた Visual Studio Build Tools が必要です（依存関係の zstd が C のコードをコンパイルします）。
+[Rust](https://rustup.rs) 1.100 以降と、「C++ によるデスクトップ開発」ワークロードの付いた Visual Studio Build Tools が必要です（依存関係の zstd が C のコードをコンパイルします）。
 
 ```powershell
 git clone https://github.com/gelenmedya/rustyfiles
