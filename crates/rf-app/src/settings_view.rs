@@ -8057,7 +8057,7 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
     let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
-    let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
+    let has_inalterm = crate::addons_page::installed_on_page(crate::ctx_menu::INALTERM, cx).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
