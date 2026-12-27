@@ -484,8 +484,10 @@ impl<'a> Gen<'a> {
             let mono = look.mono || span.code;
             let size = if span.code && !look.mono { look.size * 0.92 } else { look.size };
             let slot = self.style_slot(look.bold || span.bold, span.italic, mono);
-            let color = if span.link.is_some() { LINK } else { look.color };
-            let link = span.link.as_ref().map(|u| {
+            // (a link to a place in the document itself, `#usage`, has nowhere to go in the PDF: it is plain text, as in a Word file)
+            let target = span.link.as_ref().filter(|u| !u.starts_with('#'));
+            let color = if target.is_some() { LINK } else { look.color };
+            let link = target.map(|u| {
                 self.links.push(u.clone());
                 self.links.len() - 1
             });
@@ -1368,6 +1370,16 @@ mod tests {
         let small = subset_truetype(&f.cjk[0], &BTreeSet::from([g.0])).unwrap();
         let cut = ttf_parser::Face::parse(&small, 0).unwrap();
         assert!(cut.outline_glyph(g, &mut Counter(0)).is_some());
+    }
+
+    #[test]
+    fn a_link_inside_the_document_is_plain_text() {
+        let Some(f) = fonts() else { return };
+        let doc = crate::doc_read::markdown("[Usage](#usage) and [web](https://a.com)", None);
+        let pdf = document_pdf(&doc, &f, &mut Vec::new()).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/Subtype /Link").count(), 1);
+        assert!(text.contains("/URI (https://a.com)"));
     }
 
     #[test]
