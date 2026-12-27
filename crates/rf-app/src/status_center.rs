@@ -4209,7 +4209,7 @@ fn transfer_queue() -> &'static TransferQueue {
 #[cfg(test)]
 mod transfer_queue_tests {
     use super::TransferQueue;
-    use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+    use std::sync::{Mutex, atomic::{AtomicBool, Ordering}, mpsc};
     use std::time::Duration;
 
     #[test]
@@ -4226,13 +4226,13 @@ mod transfer_queue_tests {
             events_ref.lock().unwrap().push("1-start");
 
             let slot2 = q.reserve();
+            let (waits, waiting) = mpsc::channel();
             let h2 = s.spawn(move || {
-                let mut waited = false;
-                assert!(slot2.wait_turn(cancel_ref, || waited = true));
-                assert!(waited, "second job must wait behind first");
+                assert!(slot2.wait_turn(cancel_ref, || waits.send(()).unwrap()));
                 events_ref.lock().unwrap().push("2-start");
             });
 
+            waiting.recv().expect("second job must wait behind first");
             std::thread::sleep(Duration::from_millis(60));
             assert_eq!(*events_ref.lock().unwrap(), vec!["1-start"]);
             events_ref.lock().unwrap().push("1-end");
@@ -4283,13 +4283,13 @@ mod transfer_queue_tests {
 
             // A third transfer started after toggling queue_one ON must wait for both running transfers.
             let queued = q.reserve();
+            let (waits, waiting) = mpsc::channel();
             let h3 = s.spawn(move || {
-                let mut waited = false;
-                assert!(queued.wait_turn(cancel_ref, || waited = true));
-                assert!(waited, "queued job must wait for running unqueued jobs");
+                assert!(queued.wait_turn(cancel_ref, || waits.send(()).unwrap()));
                 events_ref.lock().unwrap().push("q-start");
             });
 
+            waiting.recv().expect("queued job must wait for running unqueued jobs");
             std::thread::sleep(Duration::from_millis(50));
             assert_eq!(*events_ref.lock().unwrap(), vec!["u1-start", "u2-start"]);
             events_ref.lock().unwrap().push("u1-end");
@@ -4317,13 +4317,13 @@ mod transfer_queue_tests {
             let slot2 = q.reserve();
 
             // Thread 2 reaches wait_turn before thread 1, but ticket 1 was reserved first.
+            let (waits, waiting) = mpsc::channel();
             let h2 = s.spawn(move || {
-                let mut waited = false;
-                assert!(slot2.wait_turn(cancel_ref, || waited = true));
-                assert!(waited, "ticket 2 must wait for ticket 1 even if thread 2 starts first");
+                assert!(slot2.wait_turn(cancel_ref, || waits.send(()).unwrap()));
                 events_ref.lock().unwrap().push("2-start");
             });
 
+            waiting.recv().expect("ticket 2 must wait for ticket 1 even if thread 2 starts first");
             std::thread::sleep(Duration::from_millis(50));
             assert!(events_ref.lock().unwrap().is_empty());
 
