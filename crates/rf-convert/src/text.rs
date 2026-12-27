@@ -379,6 +379,7 @@ fn html_to_plain(html: &str) -> String {
         "header", "footer", "nav", "aside", "main", "figure", "figcaption", "dl", "dt", "dd", "address", "form", "fieldset", "details", "summary",
     ];
     const SKIP: &[&str] = &["script", "style", "head", "noscript", "template", "svg", "title"];
+    const HEAD: &[&str] = &["title", "meta", "link", "base", "style", "script", "noscript", "template"];
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
     let mut pre = 0usize;
@@ -421,10 +422,14 @@ fn html_to_plain(html: &str) -> String {
         let closing = tag.starts_with('/');
         let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
         if let Some(s) = &skip {
-            if closing && name == *s {
+            // (a page may leave "</head>" out: the first tag that has no place in a head ends it)
+            let past_head = s == "head" && !closing && !name.is_empty() && !HEAD.contains(&name.as_str());
+            if past_head || (closing && name == *s) {
                 skip = None;
             }
-            continue;
+            if !past_head {
+                continue;
+            }
         }
         if !closing && SKIP.contains(&name.as_str()) && !tag.ends_with('/') {
             skip = Some(name);
@@ -609,6 +614,13 @@ mod tests {
     fn a_pair_that_is_not_offered_is_an_error() {
         assert!(convert_text("x", TextFormat::Html, TextFormat::Md, "").is_err());
         assert!(convert_text("x", TextFormat::Txt, TextFormat::Txt, "").is_err());
+    }
+
+    #[test]
+    fn a_page_without_the_end_of_its_head_keeps_its_words() {
+        assert_eq!(html_to_plain("<head><meta charset=utf-8><title>T</title><body><p>Hi</p></body>"), "Hi\n");
+        assert_eq!(html_to_plain("<html><head>\n<title>T</title>\n<h1>Hi</h1><p>there</p>"), "Hi\n\nthere\n");
+        assert_eq!(html_to_plain("<head><title>T</title></head><p>Hi</p>"), "Hi\n");
     }
 
     #[test]
