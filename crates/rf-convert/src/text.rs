@@ -326,6 +326,15 @@ fn md_plain(node: &markdown::mdast::Node, out: &mut String, depth: usize) {
                 let _ = write!(out, " ({})", l.url);
             }
         }
+        // (a note and its mark in the text find each other by the number)
+        Node::FootnoteReference(f) => {
+            let _ = write!(out, "[{}]", f.label.as_ref().unwrap_or(&f.identifier));
+        }
+        Node::FootnoteDefinition(f) => {
+            let _ = write!(out, "[{}] ", f.label.as_ref().unwrap_or(&f.identifier));
+            kids(out, depth);
+            block_end(out);
+        }
         Node::ThematicBreak(_) => {
             out.push_str("----------");
             block_end(out);
@@ -377,7 +386,7 @@ fn md_plain(node: &markdown::mdast::Node, out: &mut String, depth: usize) {
             kids(out, depth);
             block_end(out);
         }
-        Node::Paragraph(_) | Node::Heading(_) | Node::Blockquote(_) | Node::FootnoteDefinition(_) => {
+        Node::Paragraph(_) | Node::Heading(_) | Node::Blockquote(_) => {
             kids(out, depth);
             block_end(out);
         }
@@ -701,6 +710,13 @@ mod tests {
         assert_eq!(text_targets(["htm"]), [TextFormat::Txt]);
         assert!(text_targets(["txt", "png"]).is_empty());
         assert!(text_targets([]).is_empty());
+    }
+
+    #[test]
+    fn a_footnote_keeps_its_number_in_text() {
+        let text = |md: &str| convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
+        assert_eq!(text("Tea[^1] and buns[^Bun].\n\n[^1]: Black.\n[^Bun]: With *raisins*.\n\n    And more.\n"), "Tea[1] and buns[Bun].\n\n[1] Black.\n\n[Bun] With raisins.\n\nAnd more.\n");
+        assert_eq!(text("a[^none] b\n"), "a[^none] b\n", "no such note: the text as it is");
     }
 
     #[test]
