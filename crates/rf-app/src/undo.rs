@@ -356,13 +356,16 @@ fn undo_op(op: UndoOp, cx: &mut App) {
         UndoOp::Recycled { pairs } => {
             let mut replay = RecycleReplay::default();
             let n = pairs.len();
-            crate::status_center::start(cx, format!("{} {}", t!("Geri dönüşüm kutusundan geri yükleniyor:"), crate::i18n::items(n)), move |t| {
+            let back = std::sync::Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+            let came = back.clone();
+            crate::status_center::start_with(cx, format!("{} {}", t!("Geri dönüşüm kutusundan geri yükleniyor:"), crate::i18n::items(n)), move |t| {
                 // each item moved back by us, one at a time and cancellable (issue 571: the shell's verb could wait for ever)
                 let cancel = t.cancel.clone();
                 let r = rf_win::recycle::restore_moved(&pairs, &|| cancel.load(std::sync::atomic::Ordering::Relaxed));
                 // The shell can skip or rename a conflict without reporting the destination.
                 // Never redo a delete against the unrelated file occupying its old name.
                 let restored = !r.done.is_empty();
+                *came.lock() = r.done.iter().map(|(orig, _)| orig.clone()).collect();
                 replay.moved(r.done);
                 // an item whose old place is taken goes to the shell's restore, which asks what to do
                 if !r.taken.is_empty() {
@@ -374,7 +377,7 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                 }
                 anyhow::ensure!(restored || !r.taken.is_empty() || r.gone == 0, t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                 Ok(true)
-            });
+            }, Some(Box::new(move |_, cx| crate::places::pins_return(cx, &back.lock()))));
         }
         UndoOp::Flattened { dir, rec } => {
             let name = rf_core::history::display_name(&dir);
