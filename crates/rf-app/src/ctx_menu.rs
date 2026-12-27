@@ -119,6 +119,12 @@ const DEFERRED_KEYS: [&str; rf_win::ctxmenu::MAX_DEFERRED] = ["shell-later-0", "
 const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
 /// How long a prepared menu is used for a right click; older, it is built again.
 const PREPARED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+/// When a prepared menu is built anew for a pointer that still rests there: before it is too old, so that a right click after a long
+/// rest finds one as well (issue 6605).
+const RENEW_AFTER: std::time::Duration = std::time::Duration::from_secs(25);
+const _: () = assert!(RENEW_AFTER.as_secs() < PREPARED_FOR.as_secs());
+/// How often that is done for one rest (five minutes): a pointer left on a file does not keep the shell's extensions busy for hours.
+const RENEWALS: u8 = 12;
 
 /// The kinds of menu whose "Show more options" had something the last time it was filled (see [`more_kind`]).
 static MORE_SEEN: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
@@ -320,6 +326,9 @@ impl FolderView {
         } else {
             fluent_menu::show_context(menu, pos, window, cx)
         };
+        if !background {
+            self.prepare_again_after(&menu_view, items.clone(), cx);
+        }
         // The user's own programs for the first selected file's type (Settings > File types): read with their icons
         // on the Open with task below, never on the UI thread (a registry read here would stall the click).
         let send_to = !background && send_to_fits(&items, cx);
@@ -517,11 +526,49 @@ impl FolderView {
         if items.is_empty() || self.menu_dir(&items).is_none() {
             return;
         }
-        if self.prepared_menu.as_ref().is_some_and(|p| p.key == items && p.at.elapsed() < PREPARED_FOR) {
+        if self.prepared_menu.as_ref().is_some_and(|p| p.key == items && p.at.elapsed() < RENEW_AFTER) {
             return;
         }
+        self.prepare_menu(items, RENEWALS, cx);
+    }
+
+    /// Builds the menu of `items` ahead, and builds it anew up to `renewals` times while the pointer rests and nothing used it.
+    fn prepare_menu(&mut self, items: Vec<PathBuf>, renewals: u8, cx: &mut Context<Self>) {
         let job = start_menu_job(ShellTarget::Items(items.clone()), items.clone(), false);
-        self.prepared_menu = Some(PreparedMenu { key: items, at: std::time::Instant::now(), job });
+        let at = std::time::Instant::now();
+        self.prepared_menu = Some(PreparedMenu { key: items.clone(), at, job });
+        if renewals == 0 {
+            return;
+        }
+        let serial = self.prefetch_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RENEW_AFTER).await;
+            let _ = this.update(cx, |v, cx| {
+                let unused = v.prepared_menu.as_ref().is_some_and(|p| p.at == at);
+                if unused && v.prefetch_serial == serial && !fluent_menu::is_open(cx) && !v.native_menu && v.renaming.is_none() {
+                    v.prepare_menu(items, renewals - 1, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The menu `menu` of `items` took the prepared one with it. When it closes and the pointer is still where it was, the next one
+    /// is prepared: no hover comes for a pointer that did not move, and a second right click there waited for the shell (issue 6605).
+    fn prepare_again_after(&mut self, menu: &Entity<fluent_menu::MenuView>, items: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // (where the pointer's place is not known, `cursor` says the same always)
+        if !cfg!(windows) || !cx.global::<crate::settings::Settings>().menu.prepare_on_hover {
+            return;
+        }
+        let at = cursor();
+        cx.observe_release(menu, move |v, _, cx| {
+            // (a command of the menu may have renamed the item, or taken it away)
+            let same = cursor() == at && v.selection_paths() == items;
+            if same && v.prepared_menu.is_none() && !fluent_menu::is_open(cx) && !v.native_menu && v.renaming.is_none() {
+                v.prepare_menu(items.clone(), RENEWALS, cx);
+            }
+        })
+        .detach();
     }
 
     fn quick_clipboard(&self, me: &Me, with_items: bool) -> Vec<Quick> {
