@@ -526,7 +526,13 @@ fn rewrite(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Info> {
     let kind = kind_of(archive).context(crate::tr::tr("Desteklenmeyen arşiv türü"))?;
-    let part = crate::part_path(archive);
+    // An archive opened through a link: the file the link leads to is the one to change. A rename over the link itself put a new
+    // archive in the link's place and left the real one as it was.
+    let real = match fs::symlink_metadata(archive) {
+        Ok(m) if m.is_symlink() => fs::canonicalize(archive)?,
+        _ => archive.to_path_buf(),
+    };
+    let part = crate::part_path(&real);
     let _ = fs::remove_file(&part); // stale leftover of a crashed edit
     let new_total: u64 = items.iter().map(|i| i.size).sum();
     let mut ctx = CompressCtx {
@@ -552,6 +558,7 @@ fn rewrite(
         Kind::SevenZ => rewrite_7z(archive, &part, opts, removed, &map, &items, &mut ctx),
         _ => rewrite_tar(kind, archive, &part, removed, &map, &items, &mut ctx),
     };
+    let archive = real.as_path();
     match res {
         Ok(n) if n == 0 && items.is_empty() && mapped.get() == 0 => {
             let _ = fs::remove_file(&part);
@@ -1317,6 +1324,22 @@ mod tests {
     fn edit_7z() {
         check_format(Some(Format::SevenZ), "t.7z");
     }
+    /// `link.zip` on the desktop leads to an archive elsewhere: the edit changes that archive, and the link stays one.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_through_a_link_changes_the_real_archive() {
+        let (out, arch) = build(Some(Format::Zip), "real.zip", None);
+        fs::create_dir(out.join("desk")).unwrap();
+        let link = out.join("desk/link.zip");
+        std::os::unix::fs::symlink("../real.zip", &link).unwrap();
+        run_rename(&link, "proje/a.txt", "z.txt", &opts(None)).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(names(&arch, &opts(None)).contains(&"proje/z.txt".to_string()));
+        assert_eq!(names(&link, &opts(None)), names(&arch, &opts(None)));
+        assert!(!part_path(&arch).exists() && !part_path(&link).exists());
+        let _ = fs::remove_dir_all(&out);
+    }
+
     #[test]
     fn edit_tar_zst() {
         check_format(Some(Format::TarZst), "t.tar.zst");
