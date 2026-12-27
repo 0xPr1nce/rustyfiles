@@ -274,7 +274,7 @@ pub struct MiddleIsland {
     /// the order.
     last_groups: Vec<(String, Vec<Task>)>,
     /// The Settings › Dock choices the items were last shaped with (see `model::shape`).
-    last_shape: Option<(model::HiddenPlaces, bool, String, bool, bool)>,
+    last_shape: Option<(model::HiddenPlaces, bool, String, bool, bool, String)>,
     /// The keys of every running app, on whichever monitor (this island may show only its own monitor's): what the recent apps
     /// leave out (`recent_apps::with_recents`).
     running_everywhere: Vec<String>,
@@ -417,7 +417,7 @@ impl MiddleIsland {
         super::own_pins::register(cx.entity().downgrade(), cx);
         // the island's shape follows Settings › Dock (places, ignored apps, the line) at once, not at the next change of the windows
         cx.observe_global::<Settings>(|me: &mut Self, cx| {
-            let shape = cx.try_global::<Settings>().map(|s| (hidden_places(s, me.mon.is_home()), s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager, s.dock_recent_apps));
+            let shape = cx.try_global::<Settings>().map(|s| (hidden_places(s, me.mon.is_home()), s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager, s.dock_recent_apps, s.dock_task_manager_program.clone()));
             if shape != me.last_shape {
                 me.last_shape = shape;
                 let (groups, foreground) = (me.last_groups.clone(), me.last_foreground);
@@ -601,7 +601,9 @@ impl MiddleIsland {
             cx.notify();
             return;
         }
-        if items == self.items {
+        // (another program chosen as Task Manager: the same place, under another icon)
+        let same_icons = items.iter().zip(&self.icon_srcs).all(|(i, srcs)| !matches!(i, DockItem::Place(Place::TaskManager)) || item_icons(i).as_ref() == srcs.as_ref().map(|(_, s)| s));
+        if items == self.items && same_icons {
             // Most task-list events change nothing the island shows (a window that only moved, was shown again, took the focus within
             // the same app: 26 of 28 refreshes in a minute of ordinary use). Every `notify` asks for a frame, and a frame keeps the
             // vsync thread following the display for a second, so repainting for nothing means dozens of wake-ups a second in a
@@ -1874,6 +1876,8 @@ fn icon_count(slots: &[Slot]) -> usize {
 fn item_icons(item: &DockItem) -> Option<Vec<IconSource>> {
     match item {
         DockItem::App(a) => Some(a.icon_chain()),
+        // (the program it starts, and Windows' own while that has no icon to give; issue 6649)
+        DockItem::Place(p @ Place::TaskManager) => Some(crate::settings::task_manager_program().map(IconSource::File).into_iter().chain([p.icon_source()]).collect()),
         DockItem::Place(p) => Some(vec![p.icon_source()]),
         DockItem::Separator => None,
     }
@@ -3487,6 +3491,11 @@ mod tests {
         assert!(item_icons(&DockItem::Place(Place::RecycleBin)).is_some());
         assert!(item_icons(&DockItem::Place(Place::Downloads)).is_some());
         assert!(item_icons(&DockItem::Place(Place::TaskManager)).is_some());
+        // issue 6649: the program chosen as Task Manager shows its own icon, with Windows' one behind it
+        crate::settings::TASK_MANAGER_PROGRAM.write().push_str(r"C:\Argus\argus.exe");
+        let chosen = item_icons(&DockItem::Place(Place::TaskManager));
+        crate::settings::TASK_MANAGER_PROGRAM.write().clear();
+        assert_eq!(chosen, Some(vec![rf_win::dock::model::IconSource::File(r"C:\Argus\argus.exe".into()), Place::TaskManager.icon_source()]));
     }
 
     #[test]
