@@ -286,6 +286,8 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run) -> bool {
             }
             Ok(false) => false,
             Err(e) => {
+                // (what was written before the disk was full or the source could not be read further: hidden, and as big as that)
+                let _ = std::fs::remove_file(part_path(dst));
                 run.fail(src, &e);
                 true
             }
@@ -749,6 +751,17 @@ mod tests {
             transfer(Transfer::Copy, &[d.join(&name)], &d.join("out"), &tracker()).unwrap();
             assert_eq!(std::fs::read(d.join("out").join(&name)).unwrap(), b"x");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A copy that stops half way left its hidden ".rf-part" file behind, which nobody saw taking up the room.
+    #[test]
+    fn a_copy_that_fails_leaves_no_hidden_file() {
+        let d = scratch("leftover");
+        std::fs::create_dir(d.join("out")).unwrap();
+        // (a file that can be opened, but gives an error when it is read from its start)
+        assert!(transfer(Transfer::Copy, &[PathBuf::from("/proc/self/mem")], &d.join("out"), &tracker()).is_err());
+        assert_eq!(std::fs::read_dir(d.join("out")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
