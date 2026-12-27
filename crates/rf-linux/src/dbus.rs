@@ -675,8 +675,8 @@ pub mod filemanager1 {
 
     fn default_dir_handler_in_config() -> Option<String> {
         let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        let sys_cfg = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
-        let sys_data = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        let sys_cfg = crate::openwith::xdg_list("XDG_CONFIG_DIRS", "/etc/xdg");
+        let sys_data = crate::openwith::xdg_list("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
         default_dir_handler_in(
             dirs::config_dir().as_deref(),
             dirs::data_dir().as_deref(),
