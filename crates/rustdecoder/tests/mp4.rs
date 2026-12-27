@@ -66,6 +66,22 @@ fn h264_with_b_frames_and_aac() {
     assert!((m.duration_secs() - 1.0).abs() < 0.05);
 }
 
+/// Dolby Vision video is HEVC under a name of its own.
+#[test]
+fn hevc_named_as_dolby_vision() {
+    let plain = open("hevc10_rot.mov");
+    let mut bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hevc10_rot.mov")).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"hvc1").unwrap();
+    for name in [b"dvh1", b"dvhe"] {
+        bytes[at..at + 4].copy_from_slice(name);
+        let m = rustdecoder::mp4::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        let v = m.video().unwrap();
+        assert_eq!(&v.fourcc, name);
+        assert!(matches!(&v.codec, Codec::Hevc { config } if config[0] == 1));
+        assert_eq!(v.samples.len(), plain.video().unwrap().samples.len());
+    }
+}
+
 #[test]
 fn hevc_10_bit_rotated_mov() {
     let m = open("hevc10_rot.mov");
