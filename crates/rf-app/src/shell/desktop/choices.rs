@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::RwLock;
 use rf_core::desktop::items::Visibility;
-use rf_core::desktop::virtuals::{Choices, IconChoice, VirtualKind};
+use rf_core::desktop::virtuals::{self, Choices, IconChoice, VirtualKind, VirtualSettings};
 
 use crate::settings::Settings;
 
@@ -97,9 +97,15 @@ pub fn menu_hidden() -> bool {
     MENU_HIDDEN.load(Ordering::Relaxed)
 }
 
-/// Whether the settings alone hide every icon (then the menu's switch has nothing to offer).
-pub fn hidden_by_settings() -> bool {
-    SETTINGS.read().show_icons == IconChoice::Hide
+/// Whether every icon is hidden without the menu's switch: by the setting, by Windows' own "Show desktop icons" when the setting follows
+/// it, or by a policy. The switch has nothing to offer then, and with only the setting asked it kept its tick over an empty desktop
+/// (issue 4037). `windows`: what Windows says, `None` on a scratch desktop, where that counts for nothing.
+pub fn hidden_without_the_menu(windows: Option<VirtualSettings>) -> bool {
+    all_hidden(windows, &SETTINGS.read())
+}
+
+fn all_hidden(windows: Option<VirtualSettings>, settings: &Choices) -> bool {
+    windows.map_or(settings.show_icons == IconChoice::Hide, |w| virtuals::apply(w, settings).desktop_disabled())
 }
 
 #[cfg(test)]
@@ -142,6 +148,23 @@ mod tests {
         let mut c = Choices::default();
         c.set(VirtualKind::ThisPc, IconChoice::Show);
         assert_eq!(effective(c, true).of(VirtualKind::ThisPc), IconChoice::Show);
+    }
+
+    #[test]
+    fn the_menu_knows_when_its_switch_cannot_bring_the_icons_back() {
+        use rf_core::desktop::registry::MemRegistry;
+        use rf_core::desktop::virtuals::{KEY_ADVANCED, KEY_POLICIES_EXPLORER, read};
+        let hidden = |windows: &MemRegistry, c| all_hidden(Some(read(windows)), &Choices { show_icons: c, ..Default::default() });
+        let (on, off) = (MemRegistry::new(), MemRegistry::new().cu_dword(KEY_ADVANCED, "HideIcons", 1));
+        assert!(!hidden(&on, IconChoice::Follow) && !hidden(&on, IconChoice::Show));
+        assert!(hidden(&on, IconChoice::Hide), "the setting hides them");
+        assert!(hidden(&off, IconChoice::Follow), "Windows hides them and the setting follows it (issue 4037)");
+        assert!(!hidden(&off, IconChoice::Show), "the setting shows them whatever Windows says");
+        let policy = MemRegistry::new().cu_dword(KEY_POLICIES_EXPLORER, "NoDesktop", 1);
+        assert!(hidden(&policy, IconChoice::Show), "a policy wins over the setting");
+        // a scratch desktop: only the setting counts
+        assert!(!all_hidden(None, &Choices::default()));
+        assert!(all_hidden(None, &Choices { show_icons: IconChoice::Hide, ..Default::default() }));
     }
 
     #[test]
