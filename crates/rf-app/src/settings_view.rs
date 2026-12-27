@@ -4536,6 +4536,7 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
         .rounded(px(12.))
         .border_1()
         .border_color(transparent_black())
+        .key_context(crate::actions::SLIDER_CTX)
         .track_focus(&focus)
         .focus(|s| s.border_color(p.accent))
         // (the probe records where the slider is; the mouse events do not carry the element's box)
@@ -4595,7 +4596,7 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
                 apply_drag(slider_position_at(f32::from(e.event.position.x), f32::from(b.left()), f32::from(b.size.width), thumb_w, max), cx);
             }
         })
-        // (captured, so the arrows reach the slider before the file list's own shortcuts do)
+        // (the arrows get here only because `actions::SLIDER_CTX` keeps them from the file list's shortcuts)
         .capture_key_down({
             let get = spec.get.clone();
             let big = spec.big;

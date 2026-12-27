@@ -174,6 +174,16 @@ pub const TREE_CTX: &str = "FolderTree";
 pub const DIALOG_CTX: &str = "Dialog";
 /// The Open / Save window's name box: Tab and Shift+Tab there (for the same reason).
 pub const PICK_NAME_CTX: &str = "PickName";
+/// A slider with the keyboard. Settings stands in the file list's place and so in its context, whose shortcuts have the arrows, Home, End
+/// and Page Up / Down: a shortcut runs before any key listener is asked, so the slider's own never saw them and no key moved it.
+pub const SLIDER_CTX: &str = "Slider";
+
+/// The keys a slider takes (`settings_view::slider_key_in`), kept from the shortcuts around it.
+fn slider_bindings() -> impl Iterator<Item = KeyBinding> {
+    ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "shift-left", "shift-right", "shift-up", "shift-down"]
+        .into_iter()
+        .map(|keys| KeyBinding::new(keys, NoAction, Some(SLIDER_CTX)))
+}
 
 /// Where our own bindings (the built-in ones and the user's) lie in the app's list of bindings: [`rebind`] takes exactly these
 /// out before it binds anew, leaving rf-ui and the desktop's bindings in place.
@@ -412,6 +422,7 @@ fn bind(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevPane, Some(PICK_NAME_CTX)),
     ]);
     bind_defaults(cx, [KeyBinding::new("tab", DialogNext, Some(DIALOG_CTX)), KeyBinding::new("shift-tab", DialogPrev, Some(DIALOG_CTX))]);
+    bind_defaults(cx, slider_bindings());
     bind_defaults(cx, nav_bindings());
     bind_defaults(cx, [
         KeyBinding::new("alt-up", GoUp, None),
@@ -656,6 +667,22 @@ mod tests {
         let names: Vec<_> = kept.iter().map(|b| b.action().name()).collect();
         assert_eq!(names, ["rf_field::NextField", "rustyfiles::ZoomIn"]);
         assert!(super::Bound(1..5).remaining(&map).is_none());
+    }
+
+    /// The list's shortcuts are all around a slider in Settings; its keys must reach it, and only its keys.
+    #[test]
+    fn a_slider_keeps_its_keys_from_the_lists_shortcuts() {
+        use super::{SLIDER_CTX, SelectAll, SelectRight, slider_bindings};
+        let list = [KeyBinding::new("right", SelectRight, Some(FOLDER_CTX)), KeyBinding::new("ctrl-a", SelectAll, Some(FOLDER_CTX))];
+        // (whichever of the two is bound first)
+        for map in [Keymap::new(list.iter().cloned().chain(slider_bindings()).collect()), Keymap::new(slider_bindings().chain(list.iter().cloned()).collect())] {
+            let runs = |keys: &str, contexts: &[&str]| {
+                let contexts: Vec<_> = contexts.iter().map(|c| gpui::KeyContext::parse(c).unwrap()).collect();
+                !map.bindings_for_input(&[key(keys)], &contexts).0.is_empty()
+            };
+            assert!(runs("right", &[FOLDER_CTX]) && !runs("right", &[FOLDER_CTX, SLIDER_CTX]));
+            assert!(runs("ctrl-a", &[FOLDER_CTX, SLIDER_CTX]));
+        }
     }
 
     #[test]
