@@ -108,8 +108,13 @@ fn keep_both_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
 fn free_name(dir: &Path, name: &str, is_dir: bool, taken: &HashSet<&Path>) -> PathBuf {
     let (stem, ext) = if is_dir { (name, "") } else { split_ext(name) };
     for n in 2..100_000 {
-        let candidate = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
-        let p = dir.join(candidate);
+        let end = if ext.is_empty() { format!(" ({n})") } else { format!(" ({n}).{ext}") };
+        // (a name takes 255 bytes at most: one that leaves no room for the number is made shorter)
+        let mut cut = stem.len().min(255usize.saturating_sub(end.len()));
+        while !stem.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let p = dir.join(format!("{}{end}", &stem[..cut]));
         if std::fs::symlink_metadata(&p).is_err() && !taken.contains(p.as_path()) {
             return p;
         }
@@ -819,6 +824,20 @@ mod tests {
 
     /// Simulate a name becoming occupied after planning, even on a case-sensitive
     /// test filesystem. The real exFAT lookup returns the earlier file via either spelling.
+    #[test]
+    fn both_are_kept_when_the_name_has_no_room_for_a_number() {
+        let d = scratch("long-both");
+        for (name, second) in [("a".repeat(240) + ".txt", "a".repeat(240) + " (2).txt"), ("ğ".repeat(125) + ".txt", "ğ".repeat(123) + " (2).txt")] {
+            std::fs::write(d.join(&name), b"x").unwrap();
+            assert_eq!(keep_both_name(&d, &name, false), d.join(second));
+        }
+        let long = "b".repeat(255);
+        std::fs::create_dir(d.join(&long)).unwrap();
+        transfer(Transfer::Copy, &[d.join(&long)], &d, &tracker()).unwrap();
+        assert!(d.join("b".repeat(251) + " (2)").is_dir());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_late_arrival_is_kept_and_undo_records_the_actual_name() {
         let d = scratch("late-arrival");
