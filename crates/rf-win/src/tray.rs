@@ -14,7 +14,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
@@ -28,7 +29,7 @@ use windows::core::{PCWSTR, w};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
-    /// Click on the icon (or "Open" in its menu).
+    /// Click on the icon, a notification balloon, or "Open" in its menu.
     Open,
     NewWindow,
     /// "Settings" in its menu.
@@ -357,6 +358,29 @@ fn menu(hwnd: HWND) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayAction {
+    Open,
+    Menu,
+    Ignore,
+}
+
+/// What a `WM_TRAY` callback event (`LOWORD(lParam)`) should do.
+///
+/// Clicking a notification balloon (`NIN_BALLOONUSERCLICK`) brings rustyfiles forward even when the icon was only added
+/// temporarily to post that notification (`icon_shown == false`), whereas clicks on the icon itself still require a
+/// requested tray icon.
+fn tray_action(event: u32, icon_shown: bool) -> TrayAction {
+    match event {
+        x if x == WM_LBUTTONUP || x == NIN_SELECT || x == WM_LBUTTONDBLCLK => {
+            if icon_shown { TrayAction::Open } else { TrayAction::Ignore }
+        }
+        x if x == NIN_BALLOONUSERCLICK => TrayAction::Open,
+        x if x == WM_CONTEXTMENU => TrayAction::Menu,
+        _ => TrayAction::Ignore,
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
     let taskbar_created = *TASKBAR_CREATED.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
@@ -374,14 +398,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TRAY => {
             // NOTIFYICON_VERSION_4: the event is in LOWORD(lParam)
-            match (lp.0 as u32) & 0xFFFF {
-                x if x == WM_LBUTTONUP || x == NIN_SELECT || x == WM_LBUTTONDBLCLK => {
-                    if STATE.with(|s| s.borrow().0.is_some()) && first_of_gesture() {
+            match tray_action((lp.0 as u32) & 0xFFFF, STATE.with(|s| s.borrow().0.is_some())) {
+                TrayAction::Open => {
+                    if first_of_gesture() {
                         fire(TrayEvent::Open);
                     }
                 }
-                x if x == WM_CONTEXTMENU => menu(hwnd),
-                _ => {}
+                TrayAction::Menu => menu(hwnd),
+                TrayAction::Ignore => {}
             }
             LRESULT(0)
         }
@@ -439,5 +463,23 @@ mod tests {
         assert!(super::starts_gesture(Some(60_000), 500));
         // a system set to a long double-click time waits that long
         assert!(!super::starts_gesture(Some(1000), 900) && super::starts_gesture(Some(1200), 900));
+    }
+
+    #[test]
+    fn clicking_a_notification_balloon_opens_with_or_without_a_permanent_icon() {
+        use super::{TrayAction, tray_action};
+        use windows::Win32::UI::Shell::{NIN_BALLOONSHOW, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NIN_SELECT};
+        use windows::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP};
+
+        assert_eq!(tray_action(NIN_BALLOONUSERCLICK, true), TrayAction::Open);
+        assert_eq!(tray_action(NIN_BALLOONUSERCLICK, false), TrayAction::Open);
+
+        for ev in [WM_LBUTTONUP, NIN_SELECT, WM_LBUTTONDBLCLK] {
+            assert_eq!(tray_action(ev, true), TrayAction::Open);
+            assert_eq!(tray_action(ev, false), TrayAction::Ignore);
+        }
+        assert_eq!(tray_action(WM_CONTEXTMENU, true), TrayAction::Menu);
+        assert_eq!(tray_action(NIN_BALLOONSHOW, true), TrayAction::Ignore);
+        assert_eq!(tray_action(NIN_BALLOONTIMEOUT, true), TrayAction::Ignore);
     }
 }
