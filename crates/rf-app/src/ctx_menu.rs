@@ -1039,16 +1039,17 @@ impl FolderView {
             items: Sub::Pending { key: "more", fallback: None },
             click: None,
         });
-        // The Properties switch in Settings promises an item in this menu (issue 5140). It only
-        // added the row in the Explorer theme and the quick bar wrench ignored the switch, so in
-        // the default theme the switch did nothing. The row now follows the switch in both
-        // themes and the wrench goes with it so Properties is never listed twice or left behind
-        // when the switch is off.
-        if mp.properties {
+        if explorer_theme && mp.properties {
             v.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
         }
         let mut quick = self.quick_clipboard(me, true);
-        quick.retain(|q| q.icon != L::Wrench && !(explorer_theme && q.icon == L::ClipboardPaste));
+        // The Properties switch in Settings (issue 5140): the Explorer look has a row for it, the default look the wrench of the
+        // quick bar, which stayed there with the switch off.
+        quick.retain(|q| match q.icon {
+            L::Wrench => !explorer_theme && mp.properties,
+            L::ClipboardPaste => !explorer_theme,
+            _ => true,
+        });
         if in_archive {
             // (Windows' share sheet needs real files)
             quick.retain(|q| q.icon != L::Share2);
@@ -1206,14 +1207,10 @@ impl FolderView {
         }
         v.push(Item::Separator);
         v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: icon(L::Ellipsis), items: Sub::Pending { key: "more", fallback: None }, click: None });
-        // The same Properties switch as the item menu (issue 5140): the folder row follows it
-        // here too and the quick bar wrench goes so the two never stand together.
-        if mp.properties {
-            v.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.folder_properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
-        }
         own_access_keys(&mut v);
         let mut quick = self.quick_clipboard(me, false);
-        quick.retain(|q| q.icon != L::Wrench);
+        // (the same Properties switch as in the menu of an item, issue 5140)
+        quick.retain(|q| q.icon != L::Wrench || mp.properties);
         Menu { quick, items: v }
     }
 
