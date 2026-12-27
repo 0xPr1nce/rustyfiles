@@ -4025,9 +4025,13 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
+            if cx.update(|cx| cx.try_global::<Host>().is_none()) {
+                break;
+            }
+            let stamp = cx.background_executor().spawn(async { file_stamp() }).await;
             let alive = cx.update(|cx| {
                 let Some(host) = cx.try_global::<Host>() else { return false };
-                if file_changed(host.settings_stamp, file_stamp()) {
+                if file_changed(host.settings_stamp, stamp) {
                     reload(cx);
                 }
                 true
