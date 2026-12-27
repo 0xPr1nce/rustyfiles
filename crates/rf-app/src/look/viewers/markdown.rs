@@ -328,6 +328,20 @@ fn attr(tag: &str, name: &str) -> Option<String> {
     None
 }
 
+/// `text` without the codes that colour it in a terminal (`ESC [ 1 ; 31 m`).
+fn without_colours(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("\u{1b}[") {
+        out.push_str(&rest[..i]);
+        // (the numbers, then one letter that ends the code)
+        rest = rest[i + 2..].trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ';' | '?'));
+        rest = rest.strip_prefix(|c: char| c.is_ascii_alphabetic()).unwrap_or(rest);
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A Jupyter notebook as Markdown: Markdown cells as they are, code cells fenced in the
 /// notebook's language, their text outputs fenced after them. Pictures are left out.
 fn notebook(bytes: &[u8]) -> Result<String, String> {
@@ -353,7 +367,16 @@ fn notebook(bytes: &[u8]) -> Result<String, String> {
             Some("code") => {
                 fence(&mut out, lang, &src);
                 for o in cell["outputs"].as_array().into_iter().flatten() {
-                    let t = if o["output_type"] == "stream" { text(&o["text"]) } else { text(&o["data"]["text/plain"]) };
+                    let t = match o["output_type"].as_str() {
+                        Some("stream") => text(&o["text"]),
+                        // a cell that failed: Python's own report, or the name of the error and what it says
+                        Some("error") => {
+                            let lines: Vec<&str> = o["traceback"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
+                            if lines.is_empty() { format!("{}: {}", text(&o["ename"]), text(&o["evalue"])) } else { lines.join("\n") }
+                        }
+                        _ => text(&o["data"]["text/plain"]),
+                    };
+                    let t = without_colours(&t);
                     if !t.trim().is_empty() {
                         fence(&mut out, "", &t);
                     }
@@ -446,6 +469,16 @@ mod tests {
         assert_eq!(super::github_alerts("> [!UNKNOWN]
 "), "> [!UNKNOWN]
 ", "only GitHub's five kinds");
+    }
+
+    #[test]
+    fn a_notebook_shows_the_errors_of_its_cells_without_colour_codes() {
+        let nb = r#"{"metadata":{},"cells":[{"cell_type":"code","source":"1/0","outputs":[
+            {"output_type":"stream","text":["\u001b[32mok\u001b[0m\n"]},
+            {"output_type":"error","ename":"ZeroDivisionError","evalue":"division by zero","traceback":["\u001b[1;31m----\u001b[0m","\u001b[1;31mZeroDivisionError\u001b[0m: division by zero"]},
+            {"output_type":"error","ename":"E","evalue":"why","traceback":[]}]}]}"#;
+        assert_eq!(super::notebook(nb.as_bytes()).unwrap(), "```\n1/0\n```\n\n```\nok\n```\n\n```\n----\nZeroDivisionError: division by zero\n```\n\n```\nE: why\n```\n\n");
+        assert_eq!(super::without_colours("a\u{1b}[0;1mb\u{1b}[Kc\u{1b}"), "abc\u{1b}");
     }
 
     #[test]
