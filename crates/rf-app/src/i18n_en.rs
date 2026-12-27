@@ -330,6 +330,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Geri Dönüşüm Kutusu'nun tamamı okunamadı", "Some Recycle Bin items could not be read"),
     ("Geri yükle", "Restore"),
     ("Kutuyu boşalt", "Empty Recycle Bin"),
+    ("Geri Dönüşüm Kutusu boşaltılıyor…", "Emptying the Recycle Bin…"),
     ("Geri dönüşüm kutusu boş", "The Recycle Bin is empty"),
     ("Şu an:", "Now:"),
     ("GPU yükü", "GPU load"),
