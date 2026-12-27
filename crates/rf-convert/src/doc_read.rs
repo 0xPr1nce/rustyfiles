@@ -1022,7 +1022,9 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
                 "i" | "em" | "cite" | "var" | "dfn" => s.italic = true,
                 "code" | "kbd" | "samp" | "tt" => s.code = true,
                 "a" => {
-                    if let Some(h) = e.attr("href").filter(|h| !h.is_empty() && !h.starts_with('#') && !h.to_ascii_lowercase().starts_with("javascript:")) {
+                    // (a link to another chapter names a file inside the book, which the new file is not beside)
+                    let inside = |h: &str| matches!(cx.pictures, Pictures::Zip { .. }) && !h.split(['/', '?', '#']).next().unwrap_or("").contains(':');
+                    if let Some(h) = e.attr("href").filter(|h| !h.is_empty() && !h.starts_with('#') && !h.to_ascii_lowercase().starts_with("javascript:") && !inside(h)) {
                         s.link = Some(h.to_string());
                     }
                 }

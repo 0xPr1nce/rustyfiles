@@ -559,7 +559,7 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
             };
             put("META-INF/container.xml", b"<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"OPS/book.opf\"/></rootfiles></container>");
             put("OPS/book.opf", b"<package xmlns=\"http://www.idpf.org/2007/opf\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Book</dc:title></metadata><manifest><item id=\"b\" href=\"b.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"a\" href=\"a.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>");
-            put("OPS/a.xhtml", b"<html><body><h1>One</h1><p>first <img src=\"img/p%201.png\" alt=\"pic\"/></p></body></html>");
+            put("OPS/a.xhtml", b"<html><body><h1>One</h1><p>first <img src=\"img/p%201.png\" alt=\"pic\"/></p><p><a href=\"b.xhtml#x\">next</a> <a href=\"https://a.com\">web</a></p></body></html>");
             put("OPS/b.xhtml", b"<html><body><p>second</p></body></html>");
             put("OPS/img/p 1.png", &png(8, 4));
             if let Some(e) = encryption {
@@ -572,6 +572,9 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
         assert!(matches!(&d.blocks[0], Block::Heading(1, s) if spans_text(s) == "One"));
         assert!(matches!(&d.blocks[2], Block::Image(i) if i.width == 8));
         assert!(matches!(d.blocks.last(), Some(Block::Para(s)) if spans_text(s) == "second"));
+        let Block::Para(p) = &d.blocks[3] else { panic!("{:?}", d.blocks) };
+        let links: Vec<_> = p.iter().filter_map(|s| s.link.as_deref()).collect();
+        assert_eq!((spans_text(p).as_str(), &links[..]), ("next web", &["https://a.com"][..]), "a link to another chapter leads nowhere in the new file");
         let fonts_only = "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><EncryptedData xmlns=\"http://www.w3.org/2001/04/xmlenc#\"><EncryptionMethod Algorithm=\"http://www.idpf.org/2008/embedding\"/></EncryptedData></encryption>";
         assert!(crate::doc_read::epub(&build(Some(fonts_only))).is_ok(), "scrambled fonts are no protection");
         let drm = fonts_only.replace("http://www.idpf.org/2008/embedding", "http://www.w3.org/2001/04/xmlenc#aes128-cbc");
