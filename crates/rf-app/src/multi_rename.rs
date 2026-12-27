@@ -285,7 +285,8 @@ impl FolderView {
         self.select_when_listed(names, cx);
         let work = cx.background_spawn(async move { crate::bulk_rename::run_plan(&dir, &pairs) });
         cx.spawn_in(window, async move |_, cx| {
-            let errors = work.await;
+            let (done, errors) = work.await;
+            let _ = cx.update(|_, cx| crate::tags::renamed(cx, &done));
             if !errors.is_empty() {
                 let _ = cx.update(|window, cx| {
                     crate::prompt::notice(t!("Yeniden adlandır").to_string(), errors.join("\n"), window, cx);

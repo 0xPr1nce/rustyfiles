@@ -34,6 +34,13 @@ pub fn follow(cx: &mut App, moves: &[(PathBuf, PathBuf)]) {
     }
 }
 
+/// Tags follow the items of a rename, one or a whole batch; nothing is written when none of them has a tag.
+pub fn renamed(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
+    if cx.try_global::<Tags>().is_some_and(|t| pairs.iter().any(|(from, _)| t.0.holds(from))) {
+        update(cx, |t| t.moved_together(pairs));
+    }
+}
+
 pub fn update(cx: &mut App, f: impl FnOnce(&mut TagStore)) {
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     cx.update_global::<Tags, _>(|t, _| f(&mut t.0));
