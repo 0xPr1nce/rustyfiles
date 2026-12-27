@@ -784,9 +784,12 @@ fn rtf(bytes: &[u8]) -> String {
         uc: usize,
         /// The font in use, by its number in the font table; `None` is the document's own one.
         font: Option<i32>,
+        /// The text is hidden, or was deleted while Word kept track of changes: Word shows neither on the page.
+        hidden: bool,
+        deleted: bool,
     }
     let mut stack: Vec<State> = Vec::new();
-    let mut st = State { bold: false, italic: false, skip: false, uc: 1, font: None };
+    let mut st = State { bold: false, italic: false, skip: false, uc: 1, font: None, hidden: false, deleted: false };
     let mut codepage = 1252u32;
     // the code pages of the fonts that name a script: WordPad writes the bytes of a Russian text in the one of its font, whatever the
     // document says at its start
@@ -802,7 +805,7 @@ fn rtf(bytes: &[u8]) -> String {
     let n = bytes.len();
     macro_rules! put {
         ($s:expr) => {
-            if !st.skip {
+            if !(st.skip || st.hidden || st.deleted) {
                 if pending_skip > 0 {
                     pending_skip -= 1;
                 } else {
@@ -817,7 +820,7 @@ fn rtf(bytes: &[u8]) -> String {
             let mut buf = [0u8; 4];
             let codepage = fonts.get(&st.font.unwrap_or(default_font)).copied().unwrap_or(codepage);
             match double_byte(b, codepage) {
-                _ if st.skip => {}
+                _ if st.skip || st.hidden || st.deleted => {}
                 _ if pending_skip > 0 => pending_skip -= 1,
                 Some((enc, _)) if lead.is_some() => put!(&enc.decode_without_bom_handling(&[lead.take().unwrap_or(0), b]).0),
                 Some((_, true)) => lead = Some(b),
@@ -874,7 +877,9 @@ fn rtf(bytes: &[u8]) -> String {
                         "tab" | "cell" => put!("\t"),
                         "b" => st.bold = num != Some(0),
                         "i" => st.italic = num != Some(0),
-                        "plain" => (st.bold, st.italic, st.font) = (false, false, None),
+                        "plain" => (st.bold, st.italic, st.font, st.hidden, st.deleted) = (false, false, None, false, false),
+                        "v" => st.hidden = num != Some(0),
+                        "deleted" => st.deleted = num != Some(0),
                         "deff" => default_font = num.unwrap_or(0),
                         // (in the font table too, where it says which font the rest is about)
                         "f" => st.font = num,
@@ -902,7 +907,7 @@ fn rtf(bytes: &[u8]) -> String {
                                     let mut b = [0u8; 4];
                                     put!(ch.encode_utf8(&mut b));
                                 }
-                                if !st.skip {
+                                if !(st.skip || st.hidden || st.deleted) {
                                     pending_skip = st.uc;
                                 }
                             }
@@ -1370,6 +1375,14 @@ mod tests {
         assert_eq!(rtf(b"{\\rtf1\\ansi before {\\pict\\wmetafile8\\bin12 }}\\b x}\x00{\xff\\y}after}"), "before after\n\n");
         // a picture that says it is longer than the file
         assert_eq!(rtf(br"{\rtf1\ansi text{\pict\bin2000000000 abc}}"), "text\n\n");
+    }
+
+    #[test]
+    fn rtf_leaves_out_what_word_does_not_show() {
+        assert_eq!(rtf(br"{\rtf1\ansi price {\v internal \u351?\'e9 note}100\v secret\v0  EUR}"), "price 100 EUR\n\n");
+        assert_eq!(rtf(br"{\rtf1\ansi {\deleted\revauthdel1 old }{\revised new} text}"), "new text\n\n");
+        // \plain ends it too, and a paragraph that follows is there
+        assert_eq!(rtf(br"{\rtf1\ansi a\v b\plain c\par d}"), "ac\n\nd\n\n");
     }
 
     #[test]
