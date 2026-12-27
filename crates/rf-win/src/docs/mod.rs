@@ -1010,8 +1010,9 @@ fn html(bytes: &[u8]) -> String {
     });
     let enc = encoding_rs::Encoding::for_bom(bytes)
         .map(|(e, _)| e)
-        .or_else(|| named.and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes())))
-        .unwrap_or(encoding_rs::UTF_8);
+        .or_else(|| named.and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes())));
+    // (a page that does not say it is read as the text viewer reads a text: UTF-8 where it is that, else its old code page)
+    let Some(enc) = enc else { return clean_html(rf_core::textload::detect_and_decode(bytes).0) };
     clean_html(enc.decode(bytes).0.into_owned())
 }
 
@@ -1217,5 +1218,7 @@ mod tests {
         assert!(out.contains("<p>İş <styles>x</styles></p>"), "{out}");
         // UTF-8 by default
         assert!(html("<p>çğ</p>".as_bytes()).contains("çğ"));
+        // an old page that does not name its encoding
+        assert_eq!(html(b"<html><body><p>\xddstanbul'da ya\xf0mur ya\xf0\xfdyor, \xe7ok g\xfczel</p></body></html>"), "<html><body><p>İstanbul'da yağmur yağıyor, çok güzel</p></body></html>");
     }
 }
