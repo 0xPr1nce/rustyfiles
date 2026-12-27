@@ -385,9 +385,12 @@ pub fn rename(
     if from.is_empty() {
         bail!(crate::tr::tr("Öğe bulunamadı"));
     }
-    let prefix = format!("{from}/");
     let (taken, raw) = existing_names(archive, opts)?;
-    if !raw.iter().any(|n| *n == from || n.starts_with(&prefix)) {
+    let exists = |path: &str| {
+        let prefix = format!("{path}/");
+        raw.iter().any(|n| n == path || n.starts_with(&prefix))
+    };
+    if !exists(&from) {
         bail!(crate::tr::tr("Öğe bulunamadı"));
     }
     let parent = from.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
@@ -395,9 +398,14 @@ pub fn rename(
     if new_from == from {
         return Ok(EditStats { archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0), ..Default::default() });
     }
-    if new_from.to_lowercase() != from.to_lowercase() && taken.contains(&new_from.to_lowercase()) {
+    // Docs and docs can both be there (#5103), even with no entries of their own.
+    // A change of case must not merge one folder into the other.
+    let key = new_from.to_lowercase();
+    let occupied = if key == from.to_lowercase() { exists(&new_from) } else { taken.contains(&key) };
+    if occupied {
         bail!(crate::tr::tr("Bu adda bir öğe zaten var"));
     }
+    let prefix = format!("{from}/");
     let mapper = |name: &str| -> Option<String> {
         let n = norm(name);
         let slash = if name.ends_with('/') { "/" } else { "" };
@@ -1470,6 +1478,27 @@ mod tests {
             assert!(extract_with(&arch, &out.join("no"), &opts(None), &mut |_| {}, &|| false).is_err(), "{name} is still protected");
             let _ = fs::remove_dir_all(&out);
         }
+    }
+
+    #[test]
+    fn changing_case_inside_a_zip_does_not_merge_two_folders() {
+        let out = tmp("case");
+        let arch = out.join("case.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["Docs/a", "docs/b", "Readme", "README"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(name.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let o = opts(None);
+        let before = fs::read(&arch).unwrap();
+        for (from, to) in [("Docs", "docs"), ("Readme", "README")] {
+            assert!(err(run_rename(&arch, from, to, &o)).contains("zaten var"));
+            assert_eq!(fs::read(&arch).unwrap(), before);
+        }
+        run_rename(&arch, "Docs", "DOCS", &o).unwrap();
+        assert_eq!(names(&arch, &o), ["DOCS/a", "README", "Readme", "docs/b"]);
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
