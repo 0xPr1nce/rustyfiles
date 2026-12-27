@@ -274,6 +274,11 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run) -> bool {
                 return false;
             }
         }
+        // The folder's date, as its files keep theirs; last, since every item put in changes it. One that was there already has its own.
+        if !merging && let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
+            let times = std::fs::FileTimes::new().set_accessed(a).set_modified(m);
+            let _ = std::fs::File::open(dst).and_then(|f| f.set_times(times));
+        }
         let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(md.mode() & 0o7777));
         true
     } else {
@@ -855,6 +860,28 @@ mod tests {
         let said = rx.recv_timeout(Duration::from_secs(20)).expect("the copy waits on the pipe").unwrap_err();
         assert!(said.contains("pipe"), "{said}");
         assert_eq!(std::fs::read(d.join("copy/src/a.txt")).unwrap(), b"x", "the rest is copied");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A copied folder got the day it was copied on, though the files in it kept theirs; so did one moved to another drive.
+    #[test]
+    fn a_copied_folder_keeps_its_date() {
+        let d = scratch("folder-date");
+        std::fs::create_dir_all(d.join("a/sub")).unwrap();
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        std::fs::write(d.join("a/sub/f"), b"x").unwrap();
+        let old = std::time::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        let date = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        for p in ["a/sub", "a"] {
+            std::fs::File::open(d.join(p)).unwrap().set_modified(old).unwrap();
+        }
+        assert!(transfer(Transfer::Copy, &[d.join("a")], &d.join("out"), &tracker()).unwrap());
+        assert_eq!((date(&d.join("out/a")), date(&d.join("out/a/sub"))), (old, old));
+        // merged into a folder that is there: that one is not given another's date
+        std::fs::write(d.join("a/new"), b"x").unwrap();
+        std::fs::File::open(d.join("a")).unwrap().set_modified(old).unwrap();
+        assert!(transfer(Transfer::Copy, &[d.join("a")], &d.join("out"), &tracker()).unwrap());
+        assert!(date(&d.join("out/a")) > old);
         let _ = std::fs::remove_dir_all(&d);
     }
 
