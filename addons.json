@@ -384,7 +384,7 @@
     {
       "id": "atonacht",
       "name": "Atonacht",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "license": "MIT",
       "by": "community",
       "author": "pham-noah",
@@ -392,18 +392,18 @@
       "source": "https://github.com/pham-noah/atonacht-revival",
       "files": {
         "x64": {
-          "url": "https://github.com/pham-noah/atonacht-revival/releases/download/v0.1.6/atonacht-0.1.6-x64.zip",
-          "sha256": "48bfb7df2d670de185baa90d6ffb981a6e407dde9a1cb75d45db68ffeceea357",
-          "size": 29012322
+          "url": "https://github.com/pham-noah/atonacht-revival/releases/download/v0.1.7/atonacht-0.1.7-x64.zip",
+          "sha256": "b7465ddf06b2af77af8497d7497ea54fe611200e4a210ae3d243d3cd7f01126d",
+          "size": 29030681
         }
       },
-      "icon": "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/assets/branding/app-icon-352.png",
+      "icon": "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/assets/branding/app-icon-352.png",
       "summary": "Notes in plain Markdown folders, with to-dos, whiteboards and version history, on a native Rust window",
       "description": "Atonacht keeps every note as an ordinary .md file in folders on your disk, and adds to-dos, databases, a whiteboard inside a note (.excalidraw files too) and version history. Any folder on the computer can be added where it sits, and a Markdown file opened on its own is edited in place. The interface is English. What it sends over the network: web images shown in notes (Settings > Network & Privacy turns them off), GitHub sync to a repository you set up, and the update check (off while RustyFiles runs it, since RustyFiles updates it).",
       "usage": "Install it and press Open: Atonacht opens on a notes folder in Documents with a Getting started guide, or on your library if you used it before. Add folders from the File menu. Settings live in Settings and in the library's .atonacht folder; notes stay as plain files where you keep them.",
       "screenshots": [
-        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/docs/screenshots/addon-home-dark.png",
-        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/docs/screenshots/addon-home-light.png"
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-dark.png",
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-light.png"
       ],
       "uninstall": "--uninstall"
     },
