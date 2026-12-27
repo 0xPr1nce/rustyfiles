@@ -897,9 +897,112 @@ fn strip_blocks(html: &str, tag: &str) -> String {
     out
 }
 
+/// The page of a web page saved as one file (.mht), which is written like a mail with the page and its pictures as parts: its bytes, and
+/// its encoding where the part names it. `None` for a file that is no such mail.
+fn mail_part(bytes: &[u8], depth: usize) -> Option<(Vec<u8>, Option<String>)> {
+    // the head goes to the first empty line; a line that begins with a space goes on with the one before
+    let mut headers: Vec<String> = Vec::new();
+    let mut at = 0;
+    loop {
+        let end = bytes[at..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| at + i);
+        let line = String::from_utf8_lossy(&bytes[at..end]);
+        let line = line.trim_end();
+        at = (end + 1).min(bytes.len());
+        if line.is_empty() && !headers.is_empty() {
+            break;
+        } else if line.starts_with([' ', '\t']) && !headers.is_empty() {
+            headers.last_mut()?.push_str(line);
+        } else if line.split_once(':').is_some_and(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+            headers.push(line.to_string());
+        } else if !line.is_empty() || at == bytes.len() {
+            return None;
+        }
+        if at == bytes.len() {
+            return None;
+        }
+    }
+    let header = |name: &str| headers.iter().find_map(|h| h.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()));
+    if depth == 0 {
+        header("MIME-Version")?;
+    }
+    let kind = header("Content-Type")?;
+    let param = |name: &str| {
+        kind.split(';').skip(1).find_map(|p| p.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().trim_matches('"').to_string()))
+    };
+    let body = &bytes[at..];
+    let kind = kind.to_ascii_lowercase();
+    if kind.starts_with("multipart/") && depth < 4 {
+        let mark = format!("--{}", param("boundary")?);
+        let starts: Vec<usize> = (0..body.len()).filter(|&i| (i == 0 || body[i - 1] == b'\n') && body[i..].starts_with(mark.as_bytes())).collect();
+        return starts.iter().enumerate().find_map(|(n, &from)| {
+            let from = body[from..].iter().position(|&b| b == b'\n').map(|i| from + i + 1)?;
+            mail_part(body.get(from..starts.get(n + 1).copied().unwrap_or(body.len()))?, depth + 1)
+        });
+    }
+    if !kind.starts_with("text/html") && !kind.starts_with("application/xhtml") {
+        return None;
+    }
+    let page = match header("Content-Transfer-Encoding").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "quoted-printable" => quoted_printable(body),
+        "base64" => base64(body),
+        _ => body.to_vec(),
+    };
+    Some((page, param("charset")))
+}
+
+/// `=C3=BC` is a byte each, and a `=` at the end of a line only breaks the line.
+fn quoted_printable(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |at: usize| b.get(at).and_then(|&c| (c as char).to_digit(16));
+        if b[i] != b'=' {
+            out.push(b[i]);
+            i += 1;
+        } else if let (Some(h), Some(l)) = (hex(i + 1), hex(i + 2)) {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else if b[i + 1..].starts_with(b"\r\n") {
+            i += 3;
+        } else if b[i + 1..].starts_with(b"\n") {
+            i += 2;
+        } else {
+            out.push(b'=');
+            i += 1;
+        }
+    }
+    out
+}
+
+fn base64(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len() / 4 * 3);
+    let (mut bits, mut n) = (0u32, 0);
+    for &c in b {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = bits << 6 | u32::from(v);
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    out
+}
+
 /// The page as text in its own encoding (a byte order mark, else the `charset` it names, else
 /// UTF-8), without scripts and style sheets: what is left is drawn as a document.
 fn html(bytes: &[u8]) -> String {
+    if let Some((page, charset)) = mail_part(bytes, 0) {
+        let enc = charset.and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes()));
+        return enc.map_or_else(|| html(&page), |e| clean_html(e.decode(&page).0.into_owned()));
+    }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
     let named = head.find("charset=").map(|i| {
         let rest = head[i + 8..].trim_start_matches(['"', '\'', ' ']);
@@ -957,6 +1060,20 @@ mod tests {
         assert!(md.contains("Bu **önemli bir** *not*: 2\\*3\n\n"), "{md}");
         assert!(md.contains("- madde\n\n"), "{md}");
         assert!(md.contains("| Ad | Tutar |\n| --- | --- |\n| a\\|b | 5 |\n"), "{md}");
+    }
+
+    #[test]
+    fn a_saved_web_page_shows_the_page_and_not_the_mail_around_it() {
+        // as Edge and Chrome save it
+        let mht = "From: <Saved by Blink>\r\nSubject: =?utf-8?Q?x?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n\ttype=\"text/html\";\r\n\tboundary=\"----B1\"\r\n\r\n\r\n------B1\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Location: https://x/\r\n\r\n<html><head><meta charset=3D\"utf-8\"><title>T</title></head><body><p>G=C3=BCn=\r\nayd=C4=B1n 1=3D1</p></body></html>\r\n------B1\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n------B1--\r\n";
+        let out = html(mht.as_bytes());
+        assert_eq!(out.split_whitespace().collect::<Vec<_>>().join(" "), "<html><body><p>Günaydın 1=1</p></body></html>");
+        // as Word saves it: the encoding is only in the part's head, and here the page is in base64
+        let word = b"MIME-Version: 1.0\nContent-Type: multipart/related; boundary=\"=_X\"\n\nThis document is a Single File Web Page.\n\n--=_X\nContent-Location: file:///C:/a.htm\nContent-Transfer-Encoding: base64\nContent-Type: text/html; charset=\"windows-1254\"\n\nPHA+3f48\nL3A+\n\n--=_X--\n";
+        assert_eq!(html(word), "<p>İş</p>");
+        // a page that is no mail stays as it is
+        assert_eq!(html(b"<p>Content-Type: text/html</p>"), "<p>Content-Type: text/html</p>");
+        assert_eq!(html(b"MIME-Version: 1.0\n\nno page"), "MIME-Version: 1.0\n\nno page");
     }
 
     #[test]
