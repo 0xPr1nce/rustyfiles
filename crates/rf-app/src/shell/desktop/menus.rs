@@ -56,6 +56,8 @@ const HIDDEN_VERBS: &[&str] = &[
     "windows.share",
     "openas",
     "newfolder",
+    // (the Recycle Bin's: "Geri Dönüşüm Kutusu'nu boşalt" is ours, and stood in the menu twice)
+    "empty",
     // (the empty desktop's own rows of ours, "Görüntü ayarları" and "Kişiselleştir")
     "display",
     "personalize",
