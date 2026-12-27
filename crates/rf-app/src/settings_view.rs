@@ -10561,6 +10561,23 @@ mod search_tests {
         }
     }
 
+    /// Issue 6322: "parent" found no command, while the switch under the list says "Go to the parent folder with Backspace". The English
+    /// name finds it in every language.
+    #[test]
+    fn the_shortcut_filter_finds_the_parent_folder_command_by_the_words_of_its_switch() {
+        for code in ["en-US", "de-DE"] {
+            crate::i18n::set(crate::i18n::Lang::from_code(code));
+            let parent = filtered(&mut super::ShortcutFilter::default(), "parent folder", &|_: &str| None);
+            crate::i18n::set(crate::i18n::Lang::Tr);
+            assert_eq!(parent, ["GoUp"], "{code}");
+        }
+        // (the command palette goes by the name alone, and people type "up" there)
+        let name = crate::command_palette::english_name("GoUp");
+        assert!(crate::command_palette::score(name, "up").is_some(), "{name}");
+        let english = |tr: &str| crate::i18n_en::EN.iter().find(|(source, _)| *source == tr).map_or("", |(_, en)| *en);
+        assert_eq!(english("Üst klasör  (Alt+↑)"), format!("{name}  (Alt+↑)"), "the toolbar's tooltip has another name");
+    }
+
     #[test]
     fn the_shortcut_filter_goes_by_the_users_own_keys() {
         crate::dock_page::while_turkish(|| {
