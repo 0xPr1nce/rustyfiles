@@ -6,7 +6,8 @@ use crate::table::{Cell, Sheet, Workbook};
 
 /// CSV (`sep` a comma or a semicolon) or TSV (`sep` a tab), UTF-8 with its mark (so that Excel reads Turkish letters right) and Windows
 /// line ends. A field is quoted when it must be, and when it is text that a reader would take for a number, a date or a truth value
-/// (`"007"` stays text for the next conversion).
+/// (`"007"` stays text for the next conversion). With semicolons a number has a decimal comma, as in the CSV files of the Excel that
+/// wants them (Turkish, German): it reads `3.5` as the third of May.
 pub fn csv(sheet: &Sheet, sep: char) -> Vec<u8> {
     let width = sheet.width();
     let mut out = String::from('\u{feff}');
@@ -16,9 +17,15 @@ pub fn csv(sheet: &Sheet, sep: char) -> Vec<u8> {
                 out.push(sep);
             }
             let Some(cell) = row.get(i) else { continue };
-            let text = cell.text();
+            let mut text = cell.text();
+            // (alone in its row, its comma would be taken for the separator: quoted, Excel still reads the number)
+            let mut alone = false;
+            if sep == ';' && matches!(cell, Cell::Number(_)) {
+                text = text.replace('.', ",");
+                alone = width == 1 && text.contains(',');
+            }
             let looks_typed = matches!(cell, Cell::Text(t) if !matches!(Cell::infer(t, false), Cell::Text(_)) || !matches!(Cell::infer(t, true), Cell::Text(_)));
-            if looks_typed || text.contains([sep, '"', '\r', '\n']) || text.starts_with(' ') || text.ends_with(' ') {
+            if looks_typed || alone || text.contains([sep, '"', '\r', '\n']) || text.starts_with(' ') || text.ends_with(' ') {
                 out.push('"');
                 out.push_str(&text.replace('"', "\"\""));
                 out.push('"');
@@ -405,6 +412,18 @@ mod tests {
         assert!(csv(&s, '\t').starts_with(&[0xEF, 0xBB, 0xBF]));
         let typed = sheet(vec![vec![t("123"), t("2024-01-01"), t("true")]]);
         assert_eq!(String::from_utf8(csv(&typed, ',')).unwrap(), "\u{feff}\"123\",\"2024-01-01\",\"true\"\r\n");
+    }
+
+    #[test]
+    fn a_csv_with_semicolons_has_decimal_commas() {
+        let s = sheet(vec![vec![t("a"), t("b"), t("c")], vec![Cell::Number(3.5), Cell::Int(-2), t("1.5")], vec![Cell::Number(-0.25), Cell::Number(1e300), t("3,5")]]);
+        let out = csv(&s, ';');
+        let text = String::from_utf8(out.clone()).unwrap();
+        assert!(text.contains("\r\n3,5;-2;\"1.5\"\r\n-0,25;1000") && text.ends_with(";\"3,5\"\r\n"), "{text}");
+        let back = crate::table::parse_csv(&out, None).unwrap();
+        assert_eq!(back[1], [Cell::Number(3.5), Cell::Int(-2), t("1.5")], "it reads back the same");
+        assert_eq!(String::from_utf8(csv(&s, ',')).unwrap().lines().nth(1), Some("3.5,-2,\"1.5\""));
+        assert_eq!(String::from_utf8(csv(&sheet(vec![vec![t("n")], vec![Cell::Number(3.5)]]), ';')).unwrap(), "\u{feff}n\r\n\"3,5\"\r\n");
     }
 
     #[test]
