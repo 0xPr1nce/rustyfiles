@@ -3,7 +3,7 @@
 //! kontroller içeriğin üstünde durur, fare durunca gizlenir. Tıklama oynat/duraklat, çift tık
 //! tam ekran, tekerlek ses düzeyi (0,04). Ses: 500×300 kart (kapak, başlık/sanatçı/albüm,
 //! süre, eşzamanlı şarkı sözü). FilmCraft'ın açamadığı dosyalar Media Foundation ile oynatılır.
-//! İsteğe bağlı: RUSTYFILES_RUSTDECODER=1 ile MP4/MOV (H.264, HEVC) kendi motorumuzla (rd_video.rs) oynatılır;
+//! İşlemciye ağır gelen AV1, isteğe bağlı olarak da (RUSTYFILES_RUSTDECODER=1) hepsi kendi motorumuzla (rd_video.rs) oynatılır;
 //! açılamayan dosyalar yukarıdaki yollara düşer.
 
 use std::cell::Cell;
@@ -162,10 +162,12 @@ fn open_media(path: &std::path::Path) -> Opened {
         }
         Err(e) => (Kind::Failed(format!("{e:#}")), Prepared::new((520.0, 220.0), name)),
     };
-    // opt-in: rustdecoder plays MP4 / MOV with H.264 or HEVC; what it cannot open falls back to
-    // `kind` (decided when its decoder opens, see MediaView::rd_opened)
+    // rustdecoder, which decodes on the graphics card: for AV1 the CPU may not keep up with, which Windows' player cannot take over
+    // (`mf_decodes`), and opt-in for the rest. What it cannot open falls back to `kind` (decided when its decoder opens, see
+    // MediaView::rd_opened)
+    let av1 = cfg!(windows) && matches!(&kind, Kind::Video(media) if media.info().video.as_ref().is_some_and(|v| av1_is_heavy(&v.codec, v.width, v.height, v.frame_rate.as_f64())));
     match kind {
-        Kind::Video(_) | Kind::Mf(_) if rd_video::enabled() => match rd_video::probe(path) {
+        Kind::Video(_) | Kind::Mf(_) if av1 || rd_video::enabled() => match rd_video::probe(path) {
             Some(p) => {
                 log::info!("look: rustdecoder route for {}: {} {}x{}", path.display(), p.codec, p.width, p.height);
                 let size = video_window(p.width, p.height, (1, 1));
@@ -224,8 +226,23 @@ fn too_heavy(width: u32, height: u32, fps: f64) -> bool {
     width as f64 * height as f64 * fps > SOFTWARE_PIXEL_RATE
 }
 
+/// AV1 costs the CPU about six times what H.264 does (1080p60 measured on a 9800X3D: 121 frames a second against 717), so what
+/// plays there with room to spare stutters on an ordinary processor (a downloaded 1080p60 video, Discord 2026-12-27).
+fn av1_is_heavy(codec: &str, width: u32, height: u32, fps: f64) -> bool {
+    codec.contains("AV1") && too_heavy(width, height, if fps > 0.0 { fps } else { 30.0 } * 6.0)
+}
+
 #[cfg(test)]
 mod heavy_tests {
+    #[test]
+    fn av1_goes_to_the_graphics_card_much_earlier() {
+        assert!(super::av1_is_heavy("AV1 (Main Profile)", 1920, 1080, 60.0));
+        assert!(super::av1_is_heavy("AV1", 1920, 1080, 24.0));
+        assert!(super::av1_is_heavy("AV1", 1280, 720, 0.0));
+        assert!(!super::av1_is_heavy("AV1", 640, 360, 30.0));
+        assert!(!super::av1_is_heavy("H.264 (High)", 1920, 1080, 60.0));
+    }
+
     #[test]
     fn past_1080p60_goes_to_hardware() {
         assert!(!super::too_heavy(1920, 1080, 60000.0 / 1001.0));
