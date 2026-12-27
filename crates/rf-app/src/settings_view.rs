@@ -118,6 +118,10 @@ struct Ui {
     /// The settings the search last folded ([`ranked_kept`]): kept while the pages give the same settings in the same language, so
     /// that a redraw while results are shown (a hover, a refresh) only compares the query with them.
     searched: Option<Searched>,
+    /// Cached result of [`collect`] keyed by `(lang, settings::changes(), addons::CHANGES)` so search/filter renders avoid
+    /// rebuilding all settings pages on every hover, scroll, or keystroke.
+    /// Kept for [`COLLECTED_FOR`] at most: a few rows come from elsewhere (the terminal's profiles, the key bindings).
+    collected_cache: Option<((Lang, u64, u64), std::time::Instant, Vec<Found>)>,
     /// The title of the row a `--settings=…#id` link named ([`open_link`]), marked at the next draw: the mark needs the window, which
     /// the link, coming from another process or the command line, does not have.
     link: Option<String>,
@@ -169,7 +173,7 @@ fn ui(cx: &mut App) -> &mut Ui {
         let last = cx.try_global::<Settings>().map(|s| s.settings_page.clone()).unwrap_or_default();
         let at = nav::place_from_arg(&last).place.filter(|p| p.sub.is_some_and(nav::on_this_system)).unwrap_or(Place::sub(Sub::Overview));
         let focus_search = at.sub == Some(Sub::Overview);
-        cx.set_global(Ui { at, trail: Vec::new(), query_now: String::new(), result_for: None, open: HashSet::new(), opened_by_switch: HashSet::new(), search: None, shortcut_box: None, shortcut_filter: ShortcutFilter::default(), hg_focus: Vec::new(), pane_w: 0.0, searched: None, link: None, focus_search, filter: None, filter_page: None, open_cats: HashSet::from([at.cat]) });
+        cx.set_global(Ui { at, trail: Vec::new(), query_now: String::new(), result_for: None, open: HashSet::new(), opened_by_switch: HashSet::new(), search: None, shortcut_box: None, shortcut_filter: ShortcutFilter::default(), hg_focus: Vec::new(), pane_w: 0.0, searched: None, collected_cache: None, link: None, focus_search, filter: None, filter_page: None, open_cats: HashSet::from([at.cat]) });
     }
     cx.global_mut::<Ui>()
 }
@@ -651,6 +655,27 @@ fn no_results(p: &Palette, s: &Settings, all: &[Found], query: &str) -> Vec<AnyE
         }
     }
     rows
+}
+
+/// Cached [`collect`]: rebuilds all settings pages only when the language, settings, or installed add-ons changed.
+fn collect_cached(p: &Palette, s: &Settings, cx: &mut App) -> Vec<Found> {
+    let key = (crate::i18n::active(), crate::settings::changes(), crate::addons::CHANGES.load(std::sync::atomic::Ordering::Relaxed));
+    if let Some((cached_key, at, cached)) = &ui(cx).collected_cache
+        && *cached_key == key
+        && at.elapsed() < COLLECTED_FOR
+    {
+        return cached.clone();
+    }
+    let all = collect(p, s, cx);
+    ui(cx).collected_cache = Some((key, std::time::Instant::now(), all.clone()));
+    all
+}
+
+const COLLECTED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Something a page looked up in the background arrived (which add-ons are installed): the search lists the rows again.
+pub(crate) fn pages_changed(cx: &mut App) {
+    ui(cx).collected_cache = None;
 }
 
 /// Every setting of every page: the pages are built once with the builders noting their texts.
@@ -1954,7 +1979,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // results, no "no setting matches", and no category dimmed from the first key pressed
     let searchable = crate::settings_search::is_searchable(&query);
     let results = (!page_shown && (searchable || filter.is_some())).then(|| {
-        let all = collect(p, &s, cx);
+        let all = collect_cached(p, &s, cx);
         let found = if searchable { ranked_kept(&all, &query, cx) } else { kept(&all).into_iter().enumerate().map(|(i, f)| (f, crate::settings_search::Hit::listed(i))).collect() };
         let found = match filter {
             Some(f) => {
@@ -8057,7 +8082,7 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
     let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
-    let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
+    let has_inalterm = crate::addons_page::installed_on_page(crate::ctx_menu::INALTERM, cx).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()

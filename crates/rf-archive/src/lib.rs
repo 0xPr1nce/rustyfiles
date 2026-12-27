@@ -417,10 +417,11 @@ pub fn is_supported(path: &Path) -> bool {
 }
 
 /// Whether `name` looks like a supported archive by filename alone, without opening the file.
+/// Bare `name.001` files need magic-byte sniffing and return `false` here (matching `is_browsable_by_name`).
 pub fn is_supported_name(name: &str) -> bool {
     let n = name.to_lowercase();
     if let Some((base, num)) = volume::split_number(&n) {
-        return num == 1 && (kind_of_name(base).is_some() || !base.is_empty());
+        return num == 1 && kind_of_name(base).is_some();
     }
     kind_of_name(&n).is_some()
 }
@@ -4819,7 +4820,7 @@ mod tests {
             "comic.CBR",
             "issue.cb7",
             "pack.7z.001",
-            "split.001",
+            "pack.zip.001",
             "old.r00",
             "backup.tar (2).gz",
         ] {
@@ -4828,6 +4829,9 @@ mod tests {
         for no in [
             "report.docx",
             "pack.7z.002",
+            "split.001",
+            "photo.001",
+            "data.001",
             "split.002",
             ".001",
             ".zip",

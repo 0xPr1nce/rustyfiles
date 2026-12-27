@@ -69,6 +69,8 @@ pub struct RightIsland {
     /// monitor's island reads it). The button is there with two input methods or more, and the IME's mode while the window in front
     /// types through an IME.
     lang: rf_win::inputlang::Current,
+    /// Polls the foreground input language while the language button or HyperIsland needs it; dropped when paused.
+    lang_task: Option<Task<()>>,
     /// The own control the pointer rests on, for its tooltip (`own_hover`).
     tip_on: Option<OwnTip>,
     /// Files are held over the "Show desktop" strip: the task that shows the desktop after a moment. It stays until they leave the
@@ -123,10 +125,8 @@ const DRIVES_EVERY: Duration = Duration::from_secs(3);
 /// How often the input language of the window in front is looked at while its button is shown (off the UI thread: three system
 /// calls, and two short questions to the IME with a Japanese, Chinese or Korean layout; the island hears of it only when it changed).
 const LANG_EVERY: Duration = Duration::from_millis(350);
-/// The same with one layout without an IME: only whether a second one was added.
+/// The same with one layout without an IME, or while fullscreen hides the dock.
 const LANG_IDLE: Duration = Duration::from_secs(5);
-/// The longest the worker looks without telling the island anything (the island may be gone: then the looking ends).
-const LANG_ROUND: Duration = Duration::from_secs(10);
 
 /// How often the network's speed is read while it is shown (off the UI thread).
 const SPEED_EVERY: Duration = Duration::from_secs(1);
@@ -149,40 +149,20 @@ impl RightIsland {
                 }
             })
             .detach();
-            // The input language of the window in front (issue 21: "i don't see language switcher icon"). Read on a worker, which
-            // comes back when it changed (or after a while, so that the looking ends with the island).
-            cx.spawn(async move |this, cx| {
-                let mut last = rf_win::inputlang::Current::default();
-                loop {
-                    let (prev, timers) = (last.clone(), cx.background_executor().clone());
-                    let now = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let (began, mut empty) = (std::time::Instant::now(), 0);
-                            loop {
-                                let mut now = read_language();
-                                // (no window in front for a moment, as between two windows, is not a change of language; for two
-                                // readings in a row it is the desktop, and the IME's mode becomes "×", as on Windows' taskbar)
-                                empty = if now.no_window { empty + 1 } else { 0 };
-                                now.no_window = empty >= 2;
-                                let same = now.no_window == prev.no_window && now.layouts == prev.layouts && now.methods == prev.methods && now.has_ime == prev.has_ime && ((now.code == prev.code && now.ime == prev.ime && now.mode == prev.mode && now.ime_layout == prev.ime_layout && now.tool == prev.tool) || now.code.is_empty());
-                                if !same || began.elapsed() >= LANG_ROUND {
-                                    return now;
-                                }
-                                timers.timer(if now.shown() { LANG_EVERY } else { LANG_IDLE }).await;
-                            }
-                        })
-                        .await;
-                    let Ok(kept) = this.update(cx, |me, cx| me.set_language(now, cx)) else { break };
-                    last = kept;
-                }
-            })
-            .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, clock_measure: None };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), lang_task: None, vol_rest: 0.0, tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, clock_measure: None };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island.network_speed_changed(cx);
+        island.language_setting_changed(cx);
+        if mon.is_home() && island.lang_task.is_none() {
+            // Read once at startup even when the language button is hidden so the right-click menu still knows whether 2+ layouts exist.
+            cx.spawn(async move |this, cx| {
+                let now = cx.background_executor().spawn(async { read_language() }).await;
+                let _ = this.update(cx, |me, cx| me.set_language(now, cx));
+            })
+            .detach();
+        }
         island
     }
 
@@ -210,6 +190,66 @@ impl RightIsland {
         }
         // (the lines are read again either way: the date's switch needs no new timer, and lines that did not change draw nothing)
         self.refresh_clock(cx);
+    }
+
+    /// The settings or fullscreen visibility changed: start or stop the input-language poller.
+    pub fn language_setting_changed(&mut self, cx: &mut Context<Self>) {
+        let on = self.mon.is_home() && language_poll_needed(self.mon, cx);
+        if on == self.lang_task.is_some() {
+            return;
+        }
+        self.lang_task = on.then(|| Self::follow_language(self.lang.clone(), cx));
+    }
+
+    /// Polls the foreground input language off the UI thread while needed, stopping cleanly when dropped.
+    fn follow_language(initial: rf_win::inputlang::Current, cx: &mut Context<Self>) -> Task<()> {
+        struct AliveGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for AliveGuard {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        cx.spawn(async move |this, cx| {
+            let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let _guard = AliveGuard(std::sync::Arc::clone(&alive));
+            let mut last = initial;
+            loop {
+                let (prev, timers, flag) = (last.clone(), cx.background_executor().clone(), std::sync::Arc::clone(&alive));
+                let changed = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut empty = 0u8;
+                        loop {
+                            if !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                                return None;
+                            }
+                            let mut now = read_language();
+                            // (no window in front for a moment, as between two windows, is not a change of language; for two
+                            // readings in a row it is the desktop, and the IME's mode becomes "×", as on Windows' taskbar)
+                            empty = if now.no_window { empty.saturating_add(1) } else { 0 };
+                            now.no_window = empty >= 2;
+                            let same = now.no_window == prev.no_window
+                                && now.layouts == prev.layouts
+                                && now.methods == prev.methods
+                                && now.has_ime == prev.has_ime
+                                && ((now.code == prev.code
+                                    && now.ime == prev.ime
+                                    && now.mode == prev.mode
+                                    && now.ime_layout == prev.ime_layout
+                                    && now.tool == prev.tool)
+                                    || now.code.is_empty());
+                            if !same {
+                                return Some(now);
+                            }
+                            timers.timer(if now.shown() { LANG_EVERY } else { LANG_IDLE }).await;
+                        }
+                    })
+                    .await;
+                let Some(now) = changed else { break };
+                let Ok(kept) = this.update(cx, |me, cx| me.set_language(now, cx)) else { break };
+                last = kept;
+            }
+        })
     }
 
     /// The settings were read again: the speed beside the network symbol may have been switched on or off.
@@ -1095,13 +1135,28 @@ fn filled_bolt(color: Hsla, size: f32) -> gpui::AnyElement {
     .into_any_element()
 }
 
+/// Whether the right island needs continuous input-language polling: HyperIsland announces a switch, over a full-screen window
+/// too, or the button is there and no full-screen window hides it.
+fn language_poll_needed(mon: MonId, cx: &App) -> bool {
+    let hidden = super::host::is_fullscreen_on(mon, cx);
+    cx.try_global::<crate::settings::Settings>()
+        .is_none_or(|s| s.dock_hyperisland || (!hidden && !status_order::is_hidden(&s.dock_status_hidden, Status::Language)))
+}
+
 /// The input language as the island reads it. `RUSTYFILES_DOCK_LANG=ENG` stands in for a second keyboard layout on a PC that has one,
 /// so that the button can be looked at there (a developer's switch: a click still asks the window in front, which then has nothing
 /// to switch to).
 fn read_language() -> rf_win::inputlang::Current {
-    match std::env::var("RUSTYFILES_DOCK_LANG") {
-        Ok(code) if !code.trim().is_empty() => rf_win::inputlang::Current { layouts: 2, methods: 2, code: rf_win::inputlang::short_code(&code, ""), ..Default::default() },
-        _ => rf_win::inputlang::current(),
+    static OVERRIDE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let code = OVERRIDE.get_or_init(|| {
+        std::env::var("RUSTYFILES_DOCK_LANG")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    });
+    match code {
+        Some(code) => rf_win::inputlang::Current { layouts: 2, methods: 2, code: rf_win::inputlang::short_code(code, ""), ..Default::default() },
+        None => rf_win::inputlang::current(),
     }
 }
 
