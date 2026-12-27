@@ -2882,7 +2882,7 @@ fn route_ipc_with_startup_folder(msg: String, ours: bool, startup_dir: Option<Pa
             continue;
         }
         let on_current = handle
-            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .update(cx, |_, window, _| rf_win::switcher::source::launch_may_use(crate::look::window::hwnd_of(window)))
             .unwrap_or(false);
         if !on_current {
             continue;
