@@ -134,13 +134,17 @@ pub fn convert_text(text: &str, from: TextFormat, to: TextFormat, title: &str) -
         (TextFormat::Txt, TextFormat::Html) => page(title, &plain_to_html_body(&text)),
         (TextFormat::Md, TextFormat::Html) => {
             let mut options = markdown::Options::gfm();
+            // (the properties a notes program or a site writer keeps above the text are no part of it)
+            options.parse.constructs.frontmatter = true;
             // (the page itself forbids scripts: see `page`)
             options.compile.allow_dangerous_html = true;
             let body = markdown::to_html_with_options(&text, &options).map_err(|m| anyhow::anyhow!("{m}"))?;
             page(title, &body)
         }
         (TextFormat::Md, TextFormat::Txt) => {
-            let mut tree = markdown::to_mdast(&text, &markdown::ParseOptions::gfm()).map_err(|m| anyhow::anyhow!("{m}"))?;
+            let mut options = markdown::ParseOptions::gfm();
+            options.constructs.frontmatter = true;
+            let mut tree = markdown::to_mdast(&text, &options).map_err(|m| anyhow::anyhow!("{m}"))?;
             let mut addresses = std::collections::HashMap::new();
             link_addresses(&tree, &mut addresses);
             resolve_links(&mut tree, &addresses);
@@ -809,6 +813,18 @@ mod tests {
         // a README's HTML heading gives its words
         let readme = "<p align=\"center\">\n  <b>A file manager.</b><br>\n  Written in Rust.\n</p>\n\nText.\n";
         assert_eq!(convert_text(readme, TextFormat::Md, TextFormat::Txt, "").unwrap(), "A file manager.\nWritten in Rust.\n\nText.\n");
+    }
+
+    #[test]
+    fn the_properties_above_a_note_are_not_its_words() {
+        for md in ["---\ntitle: Notes\ntags: [a, b]\n---\n\n# Plan\n\nText.\n", "+++\ntitle = \"Notes\"\n+++\n\n# Plan\n\nText.\n"] {
+            assert_eq!(convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap(), "Plan\n\nText.\n");
+            let html = convert_text(md, TextFormat::Md, TextFormat::Html, "n").unwrap();
+            assert!(html.contains("<h1>Plan</h1>") && !html.contains("Notes"), "{html}");
+        }
+        // a line at the top that nothing closes, and one further down, are lines as before
+        assert_eq!(convert_text("---\n\nText.\n", TextFormat::Md, TextFormat::Txt, "").unwrap(), "----------\n\nText.\n");
+        assert_eq!(convert_text("A\n\n---\n\nB\n\n---\n", TextFormat::Md, TextFormat::Txt, "").unwrap(), "A\n\n----------\n\nB\n\n----------\n");
     }
 
     #[test]
