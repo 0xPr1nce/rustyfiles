@@ -89,6 +89,8 @@ pub enum Cell {
     Text(String),
     Int(i64),
     Number(f64),
+    /// A number of a CSV file whose text ends in zeros after the point, and that text: `19.90` is not to become `19.9` in another text.
+    Decimal(f64, String),
     Bool(bool),
     Date(Stamp),
 }
@@ -106,6 +108,7 @@ impl Cell {
             Cell::Text(s) => s.clone(),
             Cell::Int(i) => i.to_string(),
             Cell::Number(n) => number_text(*n),
+            Cell::Decimal(_, s) => s.clone(),
             Cell::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
             Cell::Date(d) => d.iso(' '),
         }
@@ -116,7 +119,7 @@ impl Cell {
     }
 
     pub fn is_number(&self) -> bool {
-        matches!(self, Cell::Int(_) | Cell::Number(_))
+        matches!(self, Cell::Int(_) | Cell::Number(_) | Cell::Decimal(..))
     }
 
     /// What a field of a CSV file stands for: a number, a truth value or a date when it is plainly one, else its text. "Plainly" is
@@ -158,7 +161,7 @@ impl Cell {
         }
         match s.parse::<f64>() {
             // ("-0" and "-0.0" keep their sign as text: a number would lose it)
-            Ok(n) if n != 0.0 || !s.starts_with('-') => Cell::Number(n),
+            Ok(n) if n != 0.0 || !s.starts_with('-') => if frac.is_some_and(|f| f.ends_with('0')) { Cell::Decimal(n, s.to_string()) } else { Cell::Number(n) },
             _ => Cell::Text(field.to_string()),
         }
     }

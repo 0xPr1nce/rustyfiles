@@ -20,7 +20,7 @@ pub fn csv(sheet: &Sheet, sep: char) -> Vec<u8> {
             let mut text = cell.text();
             // (alone in its row, its comma would be taken for the separator: quoted, Excel still reads the number)
             let mut alone = false;
-            if sep == ';' && matches!(cell, Cell::Number(_)) {
+            if sep == ';' && matches!(cell, Cell::Number(_) | Cell::Decimal(..)) {
                 text = text.replace('.', ",");
                 alone = width == 1 && text.contains(',');
             }
@@ -62,7 +62,7 @@ pub fn json(sheet: &Sheet, compact: bool) -> Vec<u8> {
             Cell::Empty => "null".into(),
             Cell::Text(s) => serde_json::to_string(s).unwrap_or_default(),
             Cell::Int(i) => i.to_string(),
-            Cell::Number(n) => serde_json::Number::from_f64(*n).map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+            Cell::Number(n) | Cell::Decimal(n, _) => serde_json::Number::from_f64(*n).map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
             Cell::Bool(b) => b.to_string(),
             Cell::Date(d) => format!("\"{}\"", d.iso('T')),
         }
@@ -244,7 +244,7 @@ pub fn xlsx(workbook: &Workbook) -> Result<Vec<u8>> {
                     Cell::Int(i) => {
                         ws.write_number(r, c, *i as f64)?;
                     }
-                    Cell::Number(n) => {
+                    Cell::Number(n) | Cell::Decimal(n, _) => {
                         ws.write_number(r, c, *n)?;
                     }
                     Cell::Bool(b) => {
@@ -326,7 +326,7 @@ fn ods_cell(cell: &Cell, out: &mut String) {
     match cell {
         Cell::Empty => out.push_str("<table:table-cell/>"),
         Cell::Text(s) => out.push_str(&format!("<table:table-cell office:value-type=\"string\" calcext:value-type=\"string\">{}</table:table-cell>", paragraphs(s))),
-        Cell::Int(_) | Cell::Number(_) => {
+        Cell::Int(_) | Cell::Number(_) | Cell::Decimal(..) => {
             let v = cell.text();
             out.push_str(&format!("<table:table-cell office:value-type=\"float\" office:value=\"{v}\" calcext:value-type=\"float\"><text:p>{v}</text:p></table:table-cell>"));
         }
@@ -424,6 +424,19 @@ mod tests {
         assert_eq!(back[1], [Cell::Number(3.5), Cell::Int(-2), t("1.5")], "it reads back the same");
         assert_eq!(String::from_utf8(csv(&s, ',')).unwrap().lines().nth(1), Some("3.5,-2,\"1.5\""));
         assert_eq!(String::from_utf8(csv(&sheet(vec![vec![t("n")], vec![Cell::Number(3.5)]]), ';')).unwrap(), "\u{feff}n\r\n\"3,5\"\r\n");
+    }
+
+    #[test]
+    fn a_price_keeps_its_last_zeros() {
+        let read = |csv: &str| sheet(crate::table::parse_csv(csv.as_bytes(), None).unwrap());
+        let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        let s = read("Item,Price\nTea,19.90\nBun,5.00\n");
+        assert_eq!(text(csv(&s, '\t')), "\u{feff}Item\tPrice\r\nTea\t19.90\r\nBun\t5.00\r\n");
+        assert!(text(markdown(&s)).ends_with("| --- | ---: |\n| Tea | 19.90 |\n| Bun | 5.00 |\n"));
+        assert!(text(html(&s, "")).contains("<td class=\"num\">19.90</td>"));
+        assert!(text(json(&s, true)).contains("\"Price\":19.9}"), "still a number");
+        assert_eq!(read("Item;Price\nTea;19,90\n").rows[1][1].text(), "19.90");
+        assert_eq!(text(csv(&s, ';')), "\u{feff}Item;Price\r\nTea;19,90\r\nBun;5,00\r\n");
     }
 
     #[test]
