@@ -160,6 +160,12 @@ fn search_box_places(strip: bool, sub: Option<Sub>) -> (bool, bool) {
     (!strip, strip && sub == Some(Sub::Overview))
 }
 
+/// Whether the search box is drawn anywhere on this page: in a narrow pane only the Overview has it.
+fn search_box_shown(strip: bool, sub: Option<Sub>) -> bool {
+    let (in_nav, in_page) = search_box_places(strip, sub);
+    in_nav || in_page
+}
+
 /// Whether the list of pages is drawn as a strip of icons: the pane is narrow, and the full list (248 px) would leave the settings
 /// themselves a column too thin to read (the user's pictures: the app's sidebar and this list took 464 px of a 736 px window, and the
 /// settings had 200). A pane that has not been measured yet gets the full list.
@@ -212,6 +218,8 @@ thread_local! {
     /// How many settings were picked from the search so far (names each pick's pulse).
     static FIND_PICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGE_SCROLL: std::cell::RefCell<Option<ScrollHandle>> = const { std::cell::RefCell::new(None) };
+    /// The window whose list of pages goes to its top at the next draw: the search box stands there ([`focus_search`]).
+    static NAV_TO_TOP: std::cell::Cell<Option<WindowId>> = const { std::cell::Cell::new(None) };
     /// Last painted scroll offset of the Settings page, to dismiss an open dropdown popup when the page scrolls.
     static SETTINGS_SCROLL_Y: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
@@ -1061,6 +1069,47 @@ fn show_results(cx: &mut App) {
             scroll.set_offset(Point::default());
         }
     });
+}
+
+/// The search key (Ctrl+F) in Settings: its own search box takes the keyboard, not the toolbar's, which looks for files (issue 6634).
+/// What is in the box is selected, so that typing replaces it. A page without the box (a narrow pane) gives way to the Overview,
+/// which draws it; Back returns to that page while the box is empty.
+pub(crate) fn focus_search(window: &mut Window, cx: &mut App) {
+    let strip = nav_is_strip(ui(cx).pane_w);
+    if !search_box_shown(strip, ui(cx).at.sub) {
+        open_place(Place::sub(Sub::Overview), cx);
+    }
+    // (a result was picked: its results again, as with a click into the box. The box tells of its focus only in the window it was made in)
+    if ui(cx).result_for.is_some() {
+        show_results(cx);
+    }
+    // (the box scrolls with what it stands in: scrolled away, it would take the keys unseen)
+    if strip {
+        PAGE_SCROLL.with(|s| {
+            if let Some(scroll) = s.borrow().as_ref() {
+                scroll.set_offset(Point::default());
+            }
+        });
+    } else {
+        NAV_TO_TOP.with(|w| w.set(Some(window.window_handle().window_id())));
+    }
+    match ui(cx).search.clone() {
+        Some(search) => search.update(cx, |st, cx| {
+            st.focus(window, cx);
+            st.select_all(window, cx);
+        }),
+        // (Settings was not drawn yet: at its first draw)
+        None => ui(cx).focus_search = true,
+    }
+    window.refresh();
+}
+
+/// Whether the search box still has this window's keyboard though the place shown does not draw it: Back left its page, or the window
+/// became too narrow for it. No shortcut would work until a click, so the workspace takes the keyboard back.
+pub(crate) fn search_box_gone(shown: &rf_core::Location, window: &Window, cx: &App) -> bool {
+    let Some(u) = cx.try_global::<Ui>() else { return false };
+    let drawn = matches!(shown, rf_core::Location::Settings) && search_box_shown(nav_is_strip(u.pane_w), u.at.sub);
+    !drawn && u.search.as_ref().is_some_and(|s| s.focus_handle(cx).is_focused(window))
 }
 
 /// Whether what happened in the search box asks for the results again: Enter, or the box being clicked into (typing does it already:
@@ -2005,8 +2054,13 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let strip = nav_is_strip(ui(cx).pane_w);
     let pane_w = ui(cx).pane_w;
     crate::settings_cards::set_page_width(if pane_w <= 0. { 0. } else { (pane_w - if strip { NAV_STRIP_W } else { NAV_W }).min(980.) });
+    let nav_scroll = window.use_keyed_state("settings-nav-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+    if NAV_TO_TOP.with(|w| w.get()) == Some(window.window_handle().window_id()) {
+        NAV_TO_TOP.with(|w| w.set(None));
+        nav_scroll.set_offset(Point::default());
+    }
     // (scrolls: the 13 entries need more than the 420 px the window may be as low as)
-    let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3();
+    let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().track_scroll(&nav_scroll).px_3();
     // (no gap between the rows, or the pointer moving from one to the next is over neither: each row's hit area takes half of the
     // 2 px on either side. What stands above them gives the first row's half back, so that nothing moves)
     nav = if strip { nav.pt(rems(1.1875)) } else { nav.pt_5() };
@@ -10990,6 +11044,16 @@ mod hyperglass_tests {
         }
         assert_eq!(super::search_box_places(true, Some(Sub::Overview)), (false, true), "the strip has no room: the Overview draws it");
         assert_eq!(super::search_box_places(true, Some(Sub::DockGeneral)), (false, false));
+    }
+
+    /// Issue 6634: Ctrl+F stays on the page where the search box is drawn, and opens the Overview where it is not.
+    #[test]
+    fn the_search_key_leaves_a_page_only_where_the_search_box_is_not_drawn() {
+        use crate::settings_nav::Sub;
+        for sub in [Some(Sub::Overview), Some(Sub::DockGeneral), Some(Sub::Shortcuts), None] {
+            assert!(super::search_box_shown(false, sub), "the full list has the box on every page: {sub:?}");
+            assert_eq!(super::search_box_shown(true, sub), sub == Some(Sub::Overview), "the strip of icons: {sub:?}");
+        }
     }
 
     #[test]
