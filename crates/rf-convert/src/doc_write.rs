@@ -517,6 +517,10 @@ impl DocxOut {
                                 }
                                 Block::List { .. } => self.blocks(std::slice::from_ref(blk), indent, quote, Some((num_id, depth)), out),
                                 other => {
+                                    // (an item that begins with code, a picture or a table shows its bullet on a line of its own)
+                                    if first {
+                                        self.para(&[], &format!("<w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{num_id}\"/></w:numPr>", depth.min(8)), false, out);
+                                    }
                                     // (the rest of an item sits under its text)
                                     let under = indent + 360 * (depth + 1) + 360;
                                     self.blocks(std::slice::from_ref(other), under, quote, num, out);
@@ -828,6 +832,16 @@ mod tests {
         let mut v = Vec::new();
         doc.blocks.iter().for_each(|b| walk(b, &mut v));
         v
+    }
+
+    #[test]
+    fn a_list_item_that_begins_with_code_has_its_bullet_in_word() {
+        let doc = doc_read::markdown("1. one\n2. ```\n   code\n   ```\n3. three\n", None);
+        let bytes = docx(&doc, &mut Vec::new()).unwrap();
+        let mut xml = String::new();
+        zip::ZipArchive::new(Cursor::new(bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert_eq!(xml.matches("<w:numId ").count(), 3, "{xml}");
+        assert!(xml.find("<w:numId ").unwrap() < xml.find(">code<").unwrap());
     }
 
     #[test]
