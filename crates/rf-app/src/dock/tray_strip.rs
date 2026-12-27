@@ -279,6 +279,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     // (the compact tray, before the first layout)
     ts::set_compact(cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_tray_compact));
     ts::set_two_rows(cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_tray_two_rows));
+    ts::set_chevron_left(cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_tray_chevron_left));
     let all_icons = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_tray_all_icons);
     let path = crate::settings::app_dir().map(|d| d.join(tray_order::FILE));
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
@@ -349,9 +350,9 @@ pub fn shutdown(cx: &mut App) {
 
 /// The "compact tray" switch as the settings have it now (they were read again). When it changed, the strip is laid out again: its
 /// cells are narrower or wider, more or fewer icons fit, and the island gets its new width.
-pub fn apply_compact(on: bool, two_rows: bool, cx: &mut App) {
-    // (both are set: `|` and not `||`)
-    let changed = ts::set_compact(on) | ts::set_two_rows(two_rows);
+pub fn apply_compact(on: bool, two_rows: bool, chevron_left: bool, cx: &mut App) {
+    // (all are set: `|` and not `||`)
+    let changed = ts::set_compact(on) | ts::set_two_rows(two_rows) | ts::set_chevron_left(chevron_left);
     if !changed || !cx.has_global::<TrayState>() {
         return;
     }
@@ -528,7 +529,7 @@ fn source_hit_rect(src: Source, cx: &App) -> Option<Rect> {
     let edge = host::dock_edge(cx).upright();
     let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
     match src {
-        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::hit_cell_rect(axes(glass), unit, j))),
+        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::hit_cell_rect_for(axes(glass), unit, j, st.lay.chevron, ts::chevron_left()))),
         Source::Chevron => st.lay.chevron.then(|| axes(ts::hit_chevron_rect(axes(glass), unit, st.lay.visible.len()))),
         Source::Overflow(_) => source_rect(src, cx),
     }
@@ -541,7 +542,7 @@ fn source_rect(src: Source, cx: &App) -> Option<Rect> {
     let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
     let glass = axes(glass);
     match src {
-        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::cell_rect(glass, unit, j))),
+        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::cell_rect_for(glass, unit, j, st.lay.chevron, ts::chevron_left()))),
         Source::Chevron => st.lay.chevron.then(|| axes(ts::chevron_rect(glass, unit, st.lay.visible.len()))),
         Source::Overflow(k) => {
             // the overflow panel is a window of its own: its cells are in the monitor's scale, not the dock's size
@@ -600,8 +601,9 @@ pub fn report_rects(cx: &App) {
     let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
     let glass = axes(glass);
     let mut rects: Vec<(IconKey, Rect)> = Vec::with_capacity(snap.icons.len());
+    let left = ts::chevron_left();
     for (j, &i) in st.lay.visible.iter().enumerate() {
-        rects.push((snap.icons[i].key, axes(ts::cell_rect(glass, unit, j))));
+        rects.push((snap.icons[i].key, axes(ts::cell_rect_for(glass, unit, j, st.lay.chevron, left))));
     }
     let chevron = axes(ts::chevron_rect(glass, unit, st.lay.visible.len()));
     for (k, &i) in st.lay.overflow.iter().enumerate() {
@@ -695,7 +697,7 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
         let key = st.icons()[i].key;
         let hot = dragging.is_none() && st.hover == Some(Source::Strip(j));
         let on_cursor = st.kb.as_ref().is_some_and(|k| k.cursor == j);
-        let [bx, by, bw, bh] = ts::cell_box(j);
+        let [bx, by, bw, bh] = ts::cell_box_with_chevron(j, st.lay.chevron);
         let by = by + (rf_win::dock::layout::SIDE_HEIGHT - ts::strip_h()) / 2.0;
         let cell = div()
             .id(("tray-cell", j))
@@ -713,7 +715,7 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
             .when(pressed == Some(Source::Strip(j)), |d| d.bg(press_bg))
             .when(dragging == Some(key), |d| d.opacity(0.35))
             .child(picture_of(st, i, ts::ICON * k, host::monitor_work(cx).map_or(1.0, |(s, _)| s), pal, shadow));
-        let [hx, hy, hw, hh] = ts::hit_cell_box(j);
+        let [hx, hy, hw, hh] = ts::hit_cell_box_with_chevron(j, st.lay.chevron);
         let hit = div().id(("tray-hit", j)).absolute().when(!vertical, |d| d.left(px(hx * k)).top(px(hy * k)).w(px(hw * k)).h(px(hh * k))).when(vertical, |d| d.top(px(hx * k)).left(px(hy * k)).h(px(hw * k)).w(px(hh * k))).cursor_pointer();
         row = row.child(cell).child(wire(hit, Source::Strip(j)));
     }
@@ -727,7 +729,13 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
     };
     if let Some(drop_at) = mark {
         // (at the cell it goes before; after the last cell, at that cell's right edge)
-        let [bx, by, bw, bh] = if drop_at < n { ts::cell_box(drop_at) } else { n.checked_sub(1).map(ts::cell_box).map_or([0.0, 0.0, 0.0, ts::CELL], |b| [b[0] + b[2], b[1], 0.0, b[3]]) };
+        let [bx, by, bw, bh] = if drop_at < n {
+            ts::cell_box_with_chevron(drop_at, st.lay.chevron)
+        } else {
+            n.checked_sub(1)
+                .map(|j| ts::cell_box_with_chevron(j, st.lay.chevron))
+                .map_or([ts::cells_x_for(st.lay.chevron, ts::chevron_left()), 0.0, 0.0, ts::CELL], |b| [b[0] + b[2], b[1], 0.0, b[3]])
+        };
         let by = by + (rf_win::dock::layout::SIDE_HEIGHT - ts::strip_h()) / 2.0;
         let _ = bw;
         row = row.child(div().absolute().when(!vertical, |d| d.left(px(bx * k - 1.0)).top(px((by + 2.) * k)).w(px(2.)).h(px((bh - 4.) * k))).when(vertical, |d| d.top(px(bx * k - 1.0)).left(px((by + 2.) * k)).h(px(2.)).w(px((bh - 4.) * k))).rounded_full().bg(ring));

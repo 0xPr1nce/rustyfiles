@@ -52,7 +52,7 @@ const READ_LIMIT: Duration = Duration::from_secs(30);
 
 /// Reads the folder once: KIOFuse gives one even to a server that then refuses to be read. On a thread of its own, as a
 /// server that does not answer holds the reading.
-fn first_read(dir: PathBuf) -> std::io::Result<()> {
+pub(crate) fn first_read(dir: PathBuf) -> std::io::Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::read_dir(dir).and_then(|mut d| d.next().transpose().map(|_| ())));

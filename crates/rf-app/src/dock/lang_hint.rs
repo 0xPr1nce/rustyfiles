@@ -71,7 +71,8 @@ pub fn start(cx: &mut App) {
 
 /// The settings were read again: the looking follows the switch. A sign that is up when it goes off goes at once.
 pub fn on_settings(cx: &mut App) {
-    let want = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_language_hint);
+    // (desktop only: no Dock, so no sign at the caret either, whatever this switch says)
+    let want = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_language_hint && !s.desktop_only);
     let Some(h) = cx.try_global::<HintHost>() else { return };
     if h.on == want {
         return;

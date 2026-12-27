@@ -303,8 +303,16 @@ fn configure(
         let Some((state, question)) = next(&output)? else { return Ok(true) };
         if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
         let consent = question.name == "config_is_local";
+        let password = question.password;
         (tracker.on_progress)(0, 0, Some(t!("hyperdrive yanıtınızı bekliyor…").into()));
-        let Some(value) = ask(question) else { return Ok(false) };
+        let Some(mut value) = ask(question) else { return Ok(false) };
+        // WHY: rclone hides the passwords given as parameters (`obscure`), never one that answers a question: MEASURED with 1.76.1,
+        // the answer went into its file as typed, and every connection then failed with "base64 decode failed when revealing password
+        // - is it obscured?" (an SMB share; Discord, 2026-12-26). Every kind of account that asks for a password was hit.
+        if password && !value.is_empty() {
+            let reply = call(Request::Obscure(&value), REQUEST).map_err(|_| uncertain())?;
+            value = reply["obscured"].as_str().filter(|s| !s.is_empty()).ok_or_else(uncertain)?.to_owned();
+        }
         browser = consent && value == "true";
         answer = Some((state, value));
     }
@@ -355,6 +363,8 @@ struct Question {
     required: bool,
     exclusive: bool,
     masked: bool,
+    /// rclone keeps the answer obscured (not every masked field is one of these: a token goes as it is).
+    password: bool,
     retry: bool,
 }
 
@@ -425,7 +435,7 @@ fn next(output: &Value) -> Result<Option<(String, Question)>> {
     let question = Question {
         name: name.into(), help: opt["Help"].as_str().unwrap_or_default().into(), examples, default,
         required: opt["Required"] == true, exclusive: opt["Exclusive"] == true || opt["Type"] == "bool",
-        masked, retry,
+        masked, password: opt["IsPassword"] == true, retry,
     };
     Ok(Some((state.into(), question)))
 }
@@ -603,6 +613,29 @@ mod tests {
         }, Instant::now, |_| panic!());
         assert!(!result.unwrap());
         assert_eq!(calls, ["config/create","job/status"]);
+    }
+
+    #[test]
+    fn a_password_is_obscured_before_it_answers_and_a_token_goes_as_it_is() {
+        let mut asked = ["bearer_token", "pass", "pass"].into_iter();
+        let mut typed = ["t0ken", "s3cret", ""].into_iter();
+        let mut sent = Vec::new();
+        let mut obscured = Vec::new();
+        let result = configure(&setup(), &tracker(), |q| { assert!(q.masked); typed.next().map(Into::into) }, |req, _| {
+            if let Request::Continue(_, _, answer) = req { sent.push(answer.to_owned()); }
+            match req {
+                Request::Create(_) | Request::Continue(..) => Ok(json!({"jobid":2})),
+                Request::Obscure(clear) => { obscured.push(clear.to_owned()); Ok(json!({"obscured":"hidden"})) }
+                Request::Status(2) => Ok(json!({"id":2, "finished":true, "success":true, "output": match asked.next() {
+                    Some(name) => json!({"State":"next","Option":{"Name":name,"IsPassword":name == "pass"}}),
+                    None => json!({"State":""}),
+                }})),
+                _ => panic!(),
+            }
+        }, Instant::now, |_| panic!());
+        assert!(result.unwrap());
+        assert_eq!(sent, ["t0ken", "hidden", ""]);
+        assert_eq!(obscured, ["s3cret"], "an empty answer leaves the password out");
     }
 
     #[test]

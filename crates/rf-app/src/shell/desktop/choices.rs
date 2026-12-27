@@ -14,14 +14,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::RwLock;
+use rf_core::desktop::items::Visibility;
 use rf_core::desktop::virtuals::{Choices, IconChoice, VirtualKind};
 
 use crate::settings::Settings;
 
 static SETTINGS: RwLock<Choices> = RwLock::new(Choices { kinds: [IconChoice::Follow; 5], show_icons: IconChoice::Follow });
 static MENU_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// "Hide files by name": the patterns of the files the desktop leaves out (issue 3794), folded.
-static HIDE_NAMES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// Which files the desktop shows: hidden and system ones, and the ones left out by name (issue 3794). Carried here with the choices
+/// because the item source took it only once, at the start, so that Ctrl+H reached the folder windows alone (issue 6396).
+static VISIBILITY: RwLock<Visibility> = RwLock::new(Visibility { show_hidden: false, show_system: false, dot_hidden: false, hide_names: Vec::new() });
 
 /// The choices the settings hold.
 pub fn from_settings(s: &Settings) -> Choices {
@@ -67,18 +69,23 @@ pub fn source() -> Arc<dyn Fn() -> Choices + Send + Sync> {
 
 /// Takes the choices from the settings. `true` when they changed (the desktop must read its items again).
 pub fn update_from_settings(s: &Settings) -> bool {
-    let (new, names) = (from_settings(s), crate::settings::hide_names(s));
-    let (mut cur, mut cur_names) = (SETTINGS.write(), HIDE_NAMES.write());
-    if *cur == new && *cur_names == names {
+    let (new, seen) = (from_settings(s), visibility_from(s));
+    let (mut cur, mut cur_seen) = (SETTINGS.write(), VISIBILITY.write());
+    if *cur == new && *cur_seen == seen {
         return false;
     }
-    (*cur, *cur_names) = (new, names);
+    (*cur, *cur_seen) = (new, seen);
     true
 }
 
-/// The patterns of the files to leave out, as last taken from the settings.
-pub fn hide_names() -> Vec<String> {
-    HIDE_NAMES.read().clone()
+/// Which files the settings show on the desktop, as in the folder windows.
+pub fn visibility_from(s: &Settings) -> Visibility {
+    Visibility { show_hidden: s.show_hidden, show_system: s.show_system_files, dot_hidden: false, hide_names: crate::settings::hide_names(s) }
+}
+
+/// Which files are shown, as last taken from the settings.
+pub fn visibility() -> Visibility {
+    VISIBILITY.read().clone()
 }
 
 /// The menu's "show desktop icons" switch (from the layout file at load, from the menu after that).
@@ -148,9 +155,13 @@ mod tests {
         assert_eq!(current().of(VirtualKind::Network), IconChoice::Show);
         (s.hide_names, s.hide_name_list) = (true, "ZZZZZ*; *".into());
         assert!(update_from_settings(&s), "a name to hide is a change");
-        assert_eq!(hide_names(), ["zzzzz*"], "a pattern for every file is no pattern");
+        assert_eq!(visibility().hide_names, ["zzzzz*"], "a pattern for every file is no pattern");
         s.hide_names = false;
-        assert!(update_from_settings(&s) && hide_names().is_empty(), "the list is kept, but off");
+        assert!(update_from_settings(&s) && visibility().hide_names.is_empty(), "the list is kept, but off");
+        s.show_hidden = !s.show_hidden;
+        assert!(update_from_settings(&s) && visibility().show_hidden == s.show_hidden, "Ctrl+H reaches the desktop too");
+        s.show_system_files = !s.show_system_files;
+        assert!(update_from_settings(&s) && visibility().show_system == s.show_system_files);
         *SETTINGS.write() = before;
     }
 }

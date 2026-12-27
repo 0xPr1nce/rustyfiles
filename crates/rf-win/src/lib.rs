@@ -9,6 +9,7 @@ pub mod tr;
 pub mod userenv;
 pub mod apppkg;
 pub mod apps;
+pub mod assoc_watch;
 pub mod package;
 pub mod autoplay;
 pub mod datefmt;

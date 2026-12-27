@@ -196,6 +196,21 @@ fn tidy_spans(spans: Vec<Span>) -> Vec<Span> {
     out
 }
 
+/// A paragraph of code as its text: white space at the start of a line means something there.
+fn spans_code(spans: &[Span]) -> String {
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    text.trim_end().to_string()
+}
+
+/// The empty lines at the end of a block of code say nothing.
+fn trim_code(blocks: &mut [Block]) {
+    for b in blocks {
+        if let Block::Code(c) = b {
+            c.truncate(c.trim_end().len());
+        }
+    }
+}
+
 fn spans_blank(spans: &[Span]) -> bool {
     spans.iter().all(|s| s.text.trim().is_empty())
 }
@@ -327,6 +342,8 @@ pub fn plain(text: &str) -> Document {
 // ---------------------------------------------------------------------------------------------------------------------------
 
 struct MdCx<'a> {
+    /// The addresses given apart from their links and pictures (`[1]: https://…`), by label.
+    addresses: HashMap<String, String>,
     base: Option<&'a Path>,
     lost: Lost,
     /// How deep `md_blocks` is inside quotes and lists (a file of thousands of nested `>` must not overflow the stack).
@@ -343,10 +360,21 @@ pub fn markdown(text: &str, base: Option<&Path>) -> Document {
     let mut options = markdown::ParseOptions::gfm();
     options.constructs.frontmatter = true;
     let tree = markdown::to_mdast(&text, &options).unwrap_or_else(|_| Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }));
-    let mut cx = MdCx { base, lost: Lost::default(), depth: 0 };
+    let mut cx = MdCx { addresses: HashMap::new(), base, lost: Lost::default(), depth: 0 };
+    md_addresses(&tree, &mut cx.addresses);
     let mut blocks = Vec::new();
     md_blocks(tree.children().map(|c| c.as_slice()).unwrap_or(&[]), &mut blocks, &mut cx);
     Document { blocks, notes: cx.lost.into_notes(), ..Document::default() }
+}
+
+fn md_addresses(node: &markdown::mdast::Node, out: &mut HashMap<String, String>) {
+    if let markdown::mdast::Node::Definition(d) = node {
+        // (the first of a label counts)
+        out.entry(d.identifier.clone()).or_insert_with(|| d.url.clone());
+    }
+    for c in node.children().into_iter().flatten() {
+        md_addresses(c, out);
+    }
 }
 
 fn md_blocks(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut MdCx) {
@@ -372,14 +400,19 @@ fn md_blocks_in(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut 
                 let mut style = Style::default();
                 let mut spans: Vec<Span> = Vec::new();
                 for c in &p.children {
-                    if let Node::Image(i) = c {
+                    let picture = match c {
+                        Node::Image(i) => Some((i.url.clone(), &i.alt)),
+                        Node::ImageReference(i) => cx.addresses.get(&i.identifier).map(|url| (url.clone(), &i.alt)),
+                        _ => None,
+                    };
+                    if let Some((url, alt)) = picture {
                         let before = tidy_spans(std::mem::take(&mut spans));
                         if !spans_blank(&before) {
                             out.push(Block::Para(before));
                         }
-                        match load_picture(&i.url, &i.alt, cx.base, &mut cx.lost) {
+                        match load_picture(&url, alt, cx.base, &mut cx.lost) {
                             Some(img) => out.push(Block::Image(img)),
-                            None if !i.alt.is_empty() => spans.push(Span::plain(format!("[{}]", i.alt))),
+                            None if !alt.is_empty() => spans.push(Span::plain(format!("[{alt}]"))),
                             None => {}
                         }
                     } else {
@@ -482,7 +515,10 @@ fn md_inline(nodes: &[markdown::mdast::Node], style: &mut Style, cx: &mut MdCx) 
                 let link = (!l.url.is_empty()).then(|| l.url.clone());
                 out.extend(md_inline(&l.children, &mut Style { link, ..style.clone() }, cx));
             }
-            Node::LinkReference(l) => out.extend(md_inline(&l.children, &mut style.clone(), cx)),
+            Node::LinkReference(l) => {
+                let link = cx.addresses.get(&l.identifier).filter(|url| !url.is_empty()).cloned();
+                out.extend(md_inline(&l.children, &mut Style { link, ..style.clone() }, cx));
+            }
             Node::Image(i) => {
                 if !i.alt.is_empty() {
                     out.push(style.span(&format!("[{}]", i.alt)));
@@ -646,7 +682,10 @@ fn parse_html(html: &str) -> Vec<Node> {
         let tag = &rest[1..i.min(rest.len())];
         rest = rest.get(i + 1..).unwrap_or("");
         let closing = tag.starts_with('/');
-        let body = tag.trim_start_matches('/').trim_end_matches('/');
+        // (`<a href=http://a.com/>`: the slash is the end of a value without quotes, not of the element)
+        let bare_value = tag.rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'')).next().is_some_and(|last| last.contains('='));
+        let body = tag.trim_start_matches('/');
+        let body = if bare_value { body } else { body.trim_end_matches('/') };
         let name_end = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len());
         let name = body[..name_end].to_ascii_lowercase();
         let name = name.rsplit(':').next().unwrap_or("").to_string();
@@ -658,7 +697,7 @@ fn parse_html(html: &str) -> Vec<Node> {
             }
             continue;
         }
-        let self_closing = tag.ends_with('/');
+        let self_closing = tag.ends_with('/') && !bare_value;
         let attrs = parse_attrs(&body[name_end..]);
         // implied ends
         match name.as_str() {
@@ -911,6 +950,18 @@ fn flatten(blocks: Vec<Block>) -> Vec<Span> {
     out
 }
 
+/// The addresses of the pictures inside a drawing (`<svg><image xlink:href="cover.jpg"/></svg>`).
+fn svg_pictures<'a>(nodes: &'a [Node], out: &mut Vec<&'a str>) {
+    for n in nodes {
+        if let Node::El(e) = n {
+            if e.name == "image" {
+                out.extend(e.attr("href").filter(|h| !h.is_empty()));
+            }
+            svg_pictures(&e.kids, out);
+        }
+    }
+}
+
 fn html_blocks(nodes: &[Node], out: &mut Vec<Block>, style: &Style, pre: bool, cx: &mut HtmlCx) {
     let mut cur: Vec<Span> = Vec::new();
     html_run(nodes, out, &mut cur, style, pre, cx);
@@ -931,6 +982,16 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
             Node::El(e) => e,
         };
         let name = e.name.as_str();
+        // (the cover of many books is a picture set inside a drawing)
+        if name == "svg" {
+            let mut found = Vec::new();
+            svg_pictures(&e.kids, &mut found);
+            for img in found.into_iter().filter_map(|src| cx.picture(src, "")).collect::<Vec<_>>() {
+                flush(cur, out);
+                out.push(Block::Image(img));
+            }
+            continue;
+        }
         if SKIP.contains(&name) {
             continue;
         }
@@ -966,7 +1027,10 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
                 let level = name[1..].parse::<u8>().unwrap_or(1);
                 let mut inner = Vec::new();
                 html_blocks(&e.kids, &mut inner, style, false, cx);
-                let spans = tidy_spans(flatten(inner));
+                // (a heading holds words only: its picture, a page's logo, stands above them)
+                let (pictures, words): (Vec<Block>, Vec<Block>) = inner.into_iter().partition(|b| matches!(b, Block::Image(_)));
+                out.extend(pictures);
+                let spans = tidy_spans(flatten(words));
                 if !spans_blank(&spans) {
                     out.push(Block::Heading(level, spans));
                 }
@@ -1029,6 +1093,13 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
             }
             "table" => {
                 flush(cur, out);
+                for k in &e.kids {
+                    if let Node::El(c) = k {
+                        if c.name == "caption" {
+                            html_blocks(&c.kids, out, style, pre, cx);
+                        }
+                    }
+                }
                 if let Some(t) = html_table(e, style, cx) {
                     out.push(t);
                 }
@@ -1108,12 +1179,17 @@ struct DocxCx {
     /// numId → abstractNumId, and (abstractNumId, level) → (numFmt, start)
     nums: HashMap<String, String>,
     levels: HashMap<(String, u32), (String, u32)>,
+    /// (numId, level) → the number that numbering begins with again, whatever the lists before it counted (`startOverride`)
+    restarts: HashMap<(String, u32), u32>,
+    /// The numberings met so far, and (abstractNumId, level) → the number the next item has
+    begun: std::collections::HashSet<String>,
+    next: HashMap<(String, u32), u32>,
     lost: Lost,
 }
 
 pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     let zip = open_zip(bytes)?;
-    let mut cx = DocxCx { zip, rels: HashMap::new(), styles: HashMap::new(), style_nums: HashMap::new(), nums: HashMap::new(), levels: HashMap::new(), lost: Lost::default() };
+    let mut cx = DocxCx { zip, rels: HashMap::new(), styles: HashMap::new(), style_nums: HashMap::new(), nums: HashMap::new(), levels: HashMap::new(), restarts: HashMap::new(), begun: Default::default(), next: HashMap::new(), lost: Lost::default() };
     if zip_read(&mut cx.zip, "EncryptedPackage").is_some() || zip_read(&mut cx.zip, "\u{6}DataSpaces/DataSpaceMap").is_some() {
         bail!("the document is protected with a password");
     }
@@ -1129,16 +1205,26 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     }
     if let Some(s) = zip_text(&mut cx.zip, "word/styles.xml") {
         if let Ok(d) = xml(&s) {
+            // style id → (the style it is based on, its own outline level: 9 is body text)
+            let mut bases: HashMap<String, (String, Option<u8>)> = HashMap::new();
             for st in d.descendants().filter(|n| is_el(*n, "style")) {
                 let id = attr(st, "styleId").unwrap_or("");
                 let name = st.children().find(|c| is_el(*c, "name")).and_then(|c| attr(c, "val")).unwrap_or("");
                 cx.styles.insert(id.to_string(), name.to_ascii_lowercase());
+                let base = st.children().find(|c| is_el(*c, "basedOn")).and_then(|c| attr(c, "val")).unwrap_or("");
+                let level = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "outlineLvl"))).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok());
+                bases.insert(id.to_string(), (base.to_string(), level));
                 if let Some(np) = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "numPr"))) {
                     if let Some(num) = np.children().find(|c| is_el(*c, "numId")).and_then(|c| attr(c, "val")) {
                         let lvl = np.children().find(|c| is_el(*c, "ilvl")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok()).unwrap_or(0);
                         cx.style_nums.insert(id.to_string(), (num.to_string(), lvl));
                     }
                 }
+            }
+            // (a style of the user's own that is a heading through its base or its outline level is read under a heading's name)
+            let own: Vec<(String, u8)> = bases.keys().filter_map(|id| Some((id.clone(), inherited_heading(id, &bases, &cx.styles)?))).collect();
+            for (id, level) in own {
+                cx.styles.insert(id, format!("heading {level}"));
             }
         }
     }
@@ -1155,6 +1241,12 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
             }
             for n in d.descendants().filter(|n| is_el(*n, "num")) {
                 let id = attr(n, "numId").unwrap_or("").to_string();
+                for o in n.children().filter(|c| is_el(*c, "lvlOverride")) {
+                    let level = attr(o, "ilvl").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if let Some(first) = o.children().find(|c| is_el(*c, "startOverride")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok()) {
+                        cx.restarts.insert((id.clone(), level), first);
+                    }
+                }
                 if let Some(a) = n.children().find(|c| is_el(*c, "abstractNumId")).and_then(|c| attr(c, "val")) {
                     cx.nums.insert(id, a.to_string());
                 }
@@ -1165,6 +1257,7 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     let body = doc.descendants().find(|n| is_el(*n, "body")).context("the document has no body")?;
     let mut blocks = Vec::new();
     docx_body(body, &mut blocks, &mut cx);
+    trim_code(&mut blocks);
     // what the model does not hold
     if let Some(f) = zip_text(&mut cx.zip, "word/footnotes.xml") {
         if let Ok(d) = xml(&f) {
@@ -1279,28 +1372,40 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     let mut spans = Vec::new();
     let mut images = Vec::new();
     docx_runs(p, &Style::default(), &mut spans, &mut images, cx);
+    // (a line of code keeps its indent, and an empty one between two others its place)
+    let code_line = spans_code(&spans);
     let spans = tidy_spans(merge_spans(spans));
     // the paragraph's text, then its pictures
     let list_info = num_id.filter(|id| id != "0").map(|id| {
         let aid = cx.nums.get(&id).cloned().unwrap_or_default();
-        let (fmt, start) = cx.levels.get(&(aid, ilvl)).cloned().unwrap_or(("bullet".to_string(), 1));
-        (!matches!(fmt.as_str(), "bullet" | "none"), start)
+        let (fmt, start) = cx.levels.get(&(aid.clone(), ilvl)).cloned().unwrap_or(("bullet".to_string(), 1));
+        (!matches!(fmt.as_str(), "bullet" | "none"), start, id, aid)
     });
-    if let (Some((ordered, start)), None) = (list_info, heading) {
+    if let (Some((ordered, start, id, aid)), None) = (list_info, heading) {
         if spans_blank(&spans) && images.is_empty() {
             return;
         }
+        // the number Word shows: a list goes on counting after the paragraphs between its items, and a deeper level begins anew
+        if cx.begun.insert(id.clone()) {
+            for ((_, level), first) in cx.restarts.iter().filter(|((of, _), _)| *of == id) {
+                cx.next.insert((aid.clone(), *level), *first);
+            }
+        }
+        cx.next.retain(|(of, level), _| *of != aid || *level <= ilvl);
+        let next = cx.next.entry((aid, ilvl)).or_insert(start);
+        let number = *next;
+        *next = next.saturating_add(1);
         // adjust the stack to this level
         while lists.last().is_some_and(|l| l.level > ilvl) {
             let n = lists.len() - 1;
             close_lists(lists, n, out);
         }
-        if lists.last().is_some_and(|l| l.level == ilvl && l.ordered != ordered) {
+        if lists.last().is_some_and(|l| l.level == ilvl && (l.ordered != ordered || ordered && l.start.saturating_add(l.items.len() as u32) != number)) {
             let n = lists.len() - 1;
             close_lists(lists, n, out);
         }
         if lists.last().is_none_or(|l| l.level < ilvl) {
-            lists.push(ListBuild { level: ilvl, ordered, start, items: Vec::new() });
+            lists.push(ListBuild { level: ilvl, ordered, start: number, items: Vec::new() });
         }
         let mut item = Vec::new();
         if !spans_blank(&spans) {
@@ -1312,20 +1417,22 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     }
     close_lists(lists, 0, out);
     if spans_blank(&spans) {
+        if let (true, true, Some(Block::Code(prev))) = (code_style, images.is_empty(), out.last_mut()) {
+            prev.push('\n');
+        }
         out.extend(images.into_iter().map(Block::Image));
         return;
     }
     if let Some(level) = heading {
         out.push(Block::Heading(level.clamp(1, 6), spans));
     } else if code_style {
-        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         // (consecutive code paragraphs are one block)
         match out.last_mut() {
             Some(Block::Code(prev)) => {
                 prev.push('\n');
-                prev.push_str(&text);
+                prev.push_str(&code_line);
             }
-            _ => out.push(Block::Code(text)),
+            _ => out.push(Block::Code(code_line)),
         }
     } else if quote_style {
         out.push(Block::Quote(vec![Block::Para(spans)]));
@@ -1333,6 +1440,23 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
         out.push(Block::Para(spans));
     }
     out.extend(images.into_iter().map(Block::Image));
+}
+
+/// The heading level of a style: its name's, its outline level, or that of the style it is based on ("Chapter", based on "Heading 1").
+fn inherited_heading(style_id: &str, bases: &HashMap<String, (String, Option<u8>)>, names: &HashMap<String, String>) -> Option<u8> {
+    let mut id = style_id;
+    // (a file may base two styles on each other)
+    for _ in 0..16 {
+        if let Some(level) = heading_level(&id.to_ascii_lowercase(), names.get(id).map_or("", String::as_str)) {
+            return Some(level);
+        }
+        let (base, level) = bases.get(id)?;
+        if let Some(l) = level {
+            return (*l < 9).then(|| (*l + 1).min(6));
+        }
+        id = base;
+    }
+    None
 }
 
 fn heading_level(style_id_lower: &str, name_lower: &str) -> Option<u8> {
@@ -1413,6 +1537,13 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                             _ => {}
                         },
                         "drawing" | "pict" | "object" => docx_picture(c, images, cx),
+                        // (Word writes a group of pictures or a text box twice, for itself and for older programs: one is read)
+                        "AlternateContent" => {
+                            let one = c.children().find(|x| is_el(*x, "Choice")).or_else(|| c.children().find(|x| is_el(*x, "Fallback")));
+                            for d in one.into_iter().flat_map(|x| x.children()).filter(|d| matches!(d.tag_name().name(), "drawing" | "pict" | "object")) {
+                                docx_picture(d, images, cx);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1427,7 +1558,8 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                 }
                 docx_runs(n, &s, spans, images, cx);
             }
-            "ins" | "smartTag" | "sdt" | "fldSimple" | "customXml" => {
+            // (text moved while changes were tracked stands where it is now, `moveTo`; `moveFrom` is where it was)
+            "ins" | "moveTo" | "smartTag" | "sdt" | "fldSimple" | "customXml" => {
                 let mut target = n;
                 if n.tag_name().name() == "sdt" {
                     if let Some(c) = n.children().find(|c| is_el(*c, "sdtContent")) {
@@ -1476,15 +1608,30 @@ fn docx_picture(drawing: roxmltree::Node<'_, '_>, images: &mut Vec<Image>, cx: &
     }
 }
 
+/// The rows of a table or the cells of a row, those inside a content control (a form's field: `sdt`) too, in their order.
+fn docx_parts<'a, 'i>(parent: roxmltree::Node<'a, 'i>, name: &str, out: &mut Vec<roxmltree::Node<'a, 'i>>) {
+    for c in parent.children().filter(|c| c.is_element()) {
+        match c.tag_name().name() {
+            n if n == name => out.push(c),
+            "sdt" | "sdtContent" | "customXml" => docx_parts(c, name, out),
+            _ => {}
+        }
+    }
+}
+
 fn docx_table(tbl: roxmltree::Node<'_, '_>, cx: &mut DocxCx) -> Option<Block> {
     let mut rows = Vec::new();
     let mut header = false;
-    for (i, tr) in tbl.children().filter(|c| is_el(*c, "tr")).enumerate() {
+    let mut trs = Vec::new();
+    docx_parts(tbl, "tr", &mut trs);
+    for (i, tr) in trs.into_iter().enumerate() {
         if i == 0 {
             header = tr.children().find(|c| is_el(*c, "trPr")).is_some_and(|p| p.children().any(|c| is_el(c, "tblHeader")));
         }
         let mut cells = Vec::new();
-        for tc in tr.children().filter(|c| is_el(*c, "tc")) {
+        let mut tcs = Vec::new();
+        docx_parts(tr, "tc", &mut tcs);
+        for tc in tcs {
             if tc.children().find(|c| is_el(*c, "tcPr")).is_some_and(|p| p.children().any(|c| is_el(c, "vMerge") || (is_el(c, "gridSpan") && attr(c, "val") != Some("1")))) {
                 cx.lost.other("merged table cells are shown as single cells");
             }
@@ -1575,8 +1722,8 @@ struct OdtCx {
     text_styles: HashMap<String, (bool, bool, bool)>,
     /// paragraph style names that are code
     code_styles: Vec<String>,
-    /// list style name → ordered
-    list_styles: HashMap<String, bool>,
+    /// (list style name, level from 1) → ordered
+    list_styles: HashMap<(String, usize), bool>,
     lost: Lost,
 }
 
@@ -1610,8 +1757,10 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
         }
         for ls in d.descendants().filter(|n| is_el(*n, "list-style")) {
             let name = attr(ls, "name").unwrap_or("").to_string();
-            let ordered = ls.children().find(|c| c.is_element()).is_some_and(|c| c.tag_name().name() == "list-level-style-number");
-            cx.list_styles.insert(name, ordered);
+            for (i, l) in ls.children().filter(|c| c.is_element()).enumerate() {
+                let level = attr(l, "level").and_then(|v| v.parse().ok()).unwrap_or(i + 1);
+                cx.list_styles.insert((name.clone(), level), is_el(l, "list-level-style-number"));
+            }
         }
     }
     // the page layout says whether the page is landscape, in words or in its width and height (issue 4060)
@@ -1626,6 +1775,7 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
     let body = doc.descendants().find(|n| is_el(*n, "text")).context("the document has no text")?;
     let mut blocks = Vec::new();
     odt_blocks(body, &mut blocks, None, &mut cx);
+    trim_code(&mut blocks);
     let title = zip_text(&mut cx.zip, "meta.xml").and_then(|t| xml(&t).ok().and_then(|d| d.descendants().find(|n| is_el(*n, "title")).and_then(|n| n.text().map(|s| s.trim().to_string())))).unwrap_or_default();
     Ok(Document { title, blocks, landscape, notes: cx.lost.into_notes() })
 }
@@ -1647,27 +1797,31 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                 let mut spans = Vec::new();
                 let mut images = Vec::new();
                 odt_inline(n, &Style::default(), &mut spans, &mut images, cx);
+                let code_line = spans_code(&spans);
                 let spans = tidy_spans(spans);
                 let code = attr(n, "style-name").is_some_and(|s| cx.code_styles.iter().any(|c| c == s));
                 if !spans_blank(&spans) {
                     if code {
-                        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
                         match out.last_mut() {
                             Some(Block::Code(prev)) => {
                                 prev.push('\n');
-                                prev.push_str(&text);
+                                prev.push_str(&code_line);
                             }
-                            _ => out.push(Block::Code(text)),
+                            _ => out.push(Block::Code(code_line)),
                         }
                     } else {
                         out.push(Block::Para(spans));
                     }
+                } else if let (true, true, Some(Block::Code(prev))) = (code, images.is_empty(), out.last_mut()) {
+                    prev.push('\n');
                 }
                 out.extend(images.into_iter().map(Block::Image));
             }
             "list" => {
                 let style = attr(n, "style-name").or(list_style);
-                let ordered = style.and_then(|s| cx.list_styles.get(s)).copied().unwrap_or(false);
+                // (each level of a list style says on its own whether it counts: dots under numbers are common)
+                let level = n.ancestors().filter(|a| is_el(*a, "list")).count();
+                let ordered = style.and_then(|s| cx.list_styles.get(&(s.to_string(), level))).copied().unwrap_or(false);
                 let mut items = Vec::new();
                 for li in n.children().filter(|c| is_el(*c, "list-item") || is_el(*c, "list-header")) {
                     let mut inner = Vec::new();
@@ -1764,12 +1918,38 @@ mod tests {
     use crate::doc::spans_text;
 
     #[test]
+    fn a_word_table_keeps_the_cells_and_rows_of_a_form() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        let cell = |t: &str| format!("<w:tc><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>");
+        let field = |x: String| format!("<w:sdt><w:sdtPr/><w:sdtContent>{x}</w:sdtContent></w:sdt>");
+        let rows = format!("<w:tr>{}{}</w:tr>{}", cell("Name"), field(cell("Ada")), field(format!("<w:tr>{}{}</w:tr>", cell("City"), cell("Rome"))));
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:tbl>{rows}</w:tbl></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
+        assert_eq!(text, [["Name", "Ada"], ["City", "Rome"]]);
+    }
+
+    #[test]
     fn a_picture_on_a_server_is_not_fetched() {
         for src in ["\\\\server\\share\\a.png", "file:///\\\\server\\share\\a.png", "/\\server/share/a.png", "%5C%5Cserver%5Cshare%5Ca.png", "file://///server/share/a.png"] {
             let mut lost = Lost::default();
             assert!(load_picture(src, "", Some(Path::new("C:/none")), &mut lost).is_none());
             assert_eq!((lost.remote_pictures, lost.pictures), (1, 0), "{src}");
         }
+    }
+
+    #[test]
+    fn text_moved_with_tracked_changes_is_read_where_it_is_now() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:moveFrom><w:r><w:t>moved</w:t></w:r></w:moveFrom><w:r><w:t>first</w:t></w:r></w:p><w:p><w:moveTo><w:r><w:t>moved</w:t></w:r></w:moveTo></w:p></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        let text: Vec<String> = d.blocks.iter().map(|b| if let Block::Para(s) = b { spans_text(s) } else { panic!("{b:?}") }).collect();
+        assert_eq!(text, ["first", "moved"]);
     }
 
     #[test]
@@ -1780,6 +1960,23 @@ mod tests {
         assert_eq!(spans_text(p), "one\n\ntwo".replace("\n\n", "\n"));
         let Block::Para(p) = &d.blocks[1] else { panic!() };
         assert_eq!(spans_text(p), "three    4");
+    }
+
+    #[test]
+    fn the_pictures_of_a_group_in_a_word_file_are_read_once() {
+        use std::io::Write as _;
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/media/a.png", o).unwrap();
+        z.write_all(png.get_ref()).unwrap();
+        z.start_file("word/_rels/document.xml.rels", o).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"r1\" Target=\"media/a.png\"/></Relationships>").unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        z.write_all(b"<w:document xmlns:w=\"w\" xmlns:mc=\"mc\" xmlns:a=\"a\" xmlns:r=\"r\" xmlns:v=\"v\"><w:body><w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed=\"r1\"/></w:drawing></mc:Choice><mc:Fallback><w:pict><v:imagedata r:id=\"r1\"/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Image(i)] if i.width == 3), "{:?}", d.blocks);
     }
 
     #[test]
@@ -1801,6 +1998,18 @@ mod tests {
     }
 
     #[test]
+    fn markdown_links_and_pictures_by_label_find_their_address() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let text = format!("See [the docs][1] and [Home].\n\n![a dot][dot]\n\n[1]: https://a.com\n[home]: https://b.com\n[dot]: data:image/png;base64,{}\n", base64_encode(png.get_ref()));
+        let d = markdown(&text, None);
+        let Block::Para(p) = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let links: Vec<_> = p.iter().filter_map(|s| s.link.as_deref().map(|l| (s.text.as_str(), l))).collect();
+        assert_eq!(links, [("the docs", "https://a.com"), ("Home", "https://b.com")]);
+        assert!(matches!(&d.blocks[1], Block::Image(i) if i.width == 3 && i.alt == "a dot"), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn html_is_read_leniently() {
         let d = html("<html><head><title>T</title><style>p{}</style></head><body><h2>Head &amp; Co</h2><p>one <b>two</b><br>three<p>next<ul><li>a<li>b<ul><li>c</ul></ul><pre>x  y\n z</pre><table><tr><th>h<th>i<tr><td>1<td>2</table><script>alert(1)</script></body></html>", None);
         assert!(matches!(&d.blocks[0], Block::Heading(2, s) if spans_text(s) == "Head & Co"));
@@ -1813,6 +2022,14 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Code(c) if c == "x  y\n z"));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2));
         assert_eq!(d.blocks.len(), 6, "no script text");
+    }
+
+    #[test]
+    fn a_link_without_quotes_may_end_in_a_slash() {
+        let d = html("<p>go <a href=http://a.com/>home</a> now <a id=\"x\"/>end <img src=no/>", None);
+        let Block::Para(p) = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        assert!(p.iter().any(|s| s.text == "home" && s.link.as_deref() == Some("http://a.com/")), "{p:?}");
+        assert_eq!(spans_text(p), "go home now end");
     }
 
     #[test]
@@ -1844,5 +2061,14 @@ mod tests {
         assert!(matches!(&d.blocks[0], Block::List { ordered: false, items, .. } if items.len() == 2));
         assert!(matches!(&d.blocks[1], Block::Para(_)));
         assert_eq!(d.notes, ["footnotes and endnotes are not carried", "headers and footers are not carried"]);
+    }
+
+    #[test]
+    fn a_picture_inside_a_drawing_is_kept() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let src = base64_encode(png.get_ref());
+        let d = html(&format!("<body><svg viewBox=\"0 0 3 2\"><title>c</title><g><image xlink:href=\"data:image/png;base64,{src}\"/></g><text>no</text></svg><p>one</p>"), None);
+        assert!(matches!(&d.blocks[..], [Block::Image(i), Block::Para(_)] if i.width == 3), "{:?}", d.blocks);
     }
 }

@@ -291,6 +291,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picture_in_a_heading_is_kept() {
+        let dir = tmp("logo");
+        std::fs::write(dir.join("logo.png"), png(9, 5)).unwrap();
+        let d = crate::doc_read::html("<h1><img src=\"logo.png\" alt=\"\"> Name</h1><p>text", Some(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(&d.blocks[..], [Block::Image(i), Block::Heading(1, s), Block::Para(_)] if i.width == 9 && spans_text(s) == "Name"), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn targets_follow_the_source_and_a_mixed_selection_gets_what_all_share() {
         assert_eq!(document_targets(["md"]), [DocFormat::Pdf, DocFormat::Docx]);
         assert_eq!(document_targets(["docx"]), [DocFormat::Pdf, DocFormat::Txt, DocFormat::Md, DocFormat::Html]);
@@ -302,10 +311,51 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_its_indent_and_empty_lines_through_a_word_and_an_odt_file() {
+        use std::io::Write as _;
+        let code = "fn a() {\n    one();\n\n        two();\n}";
+        let doc = Document { blocks: vec![Block::Code(code.into()), Block::Para(vec![Span::plain("end")])], ..Document::default() };
+        let bytes = write_document(&doc, DocFormat::Docx, &mut Vec::new()).unwrap();
+        let back = crate::doc_read::docx(&bytes).unwrap();
+        assert!(matches!(&back.blocks[0], Block::Code(c) if c == code), "{:?}", back.blocks);
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:s=\"s\"><s:style s:name=\"Preformatted_20_Text\" s:family=\"paragraph\"/><o:text><t:p t:style-name=\"Preformatted_20_Text\">if x:</t:p><t:p t:style-name=\"Preformatted_20_Text\"/><t:p t:style-name=\"Preformatted_20_Text\"><t:s t:c=\"4\"/>y()</t:p><t:p t:style-name=\"Preformatted_20_Text\"/><t:p>end</t:p></o:text></o:c>").unwrap();
+        let odt = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&odt.blocks[..], [Block::Code(c), Block::Para(_)] if c == "if x:\n\n    y()"), "{:?}", odt.blocks);
+    }
+
+    #[test]
     fn natural_order_puts_2_before_10() {
         let mut v = vec!["img10.png", "Img2.png", "img1.png", "img02b.png"];
         v.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(v, ["img1.png", "Img2.png", "img02b.png", "img10.png"]);
+    }
+
+    #[test]
+    fn a_word_style_based_on_a_heading_is_a_heading() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let style = |id: &str, name: &str, more: &str| format!("<w:style w:styleId=\"{id}\"><w:name w:val=\"{name}\"/>{more}</w:style>");
+        let based = |on: &str| format!("<w:basedOn w:val=\"{on}\"/>");
+        let outline = |n: u8| format!("<w:pPr><w:outlineLvl w:val=\"{n}\"/></w:pPr>");
+        let styles = [
+            style("Heading2", "heading 2", &based("Normal")),
+            style("Chapter", "Chapter", &based("Heading2")),
+            style("Part", "Part", &(based("Normal") + &outline(0))),
+            style("TOCHeading", "TOC Heading", &(based("Heading2") + &outline(9))),
+            style("A", "A", &based("B")),
+            style("B", "B", &based("A")),
+        ];
+        let p = |s: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"{s}\"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/styles.xml", o).unwrap();
+        write!(z, "<w:styles {w}>{}</w:styles>", styles.concat()).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{}</w:body></w:document>", ["Chapter", "Part", "TOCHeading", "A"].map(p).concat()).unwrap();
+        let d = crate::doc_read::docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Heading(2, _), Block::Heading(1, _), Block::Para(_), Block::Para(_)]), "{:?}", d.blocks);
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -319,6 +369,34 @@ mod tests {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(w, h, image::Rgba([10, 120, 200, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn a_numbered_word_list_goes_on_after_a_paragraph_and_another_begins_anew() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let item = |num: u32, level: u32, t: &str| format!("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{num}\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>");
+        let body = [item(1, 0, "a"), item(1, 1, "a1"), item(1, 0, "b"), "<w:p><w:r><w:t>note</w:t></w:r></w:p>".into(), item(1, 0, "c"), item(1, 1, "c1"), item(2, 0, "x"), item(2, 0, "y")].concat();
+        let level = |n: u32| format!("<w:lvl w:ilvl=\"{n}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/></w:lvl>");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/numbering.xml", o).unwrap();
+        write!(z, "<w:numbering {w}><w:abstractNum w:abstractNumId=\"7\">{}{}</w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"7\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"7\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num></w:numbering>", level(0), level(1)).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{body}</w:body></w:document>").unwrap();
+        let d = crate::doc_read::docx(&z.finish().unwrap().into_inner()).unwrap();
+        fn starts(blocks: &[Block], out: &mut Vec<(u32, usize)>) {
+            for b in blocks {
+                if let Block::List { start, items, .. } = b {
+                    out.push((*start, items.len()));
+                    items.iter().for_each(|i| starts(i, out));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        starts(&d.blocks, &mut found);
+        // a, b (with a1 inside) | c goes on as 3 (c1 inside begins at 1) | x, y begin at 1
+        assert_eq!(found, [(1, 2), (1, 1), (3, 1), (1, 1), (1, 2)], "{:?}", d.blocks);
     }
 
     #[test]
@@ -351,6 +429,17 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
             assert_eq!(from_word.notes.first().map(String::as_str), Some(LAYOUT_NOTE));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dots_under_numbers_in_an_odt_list_stay_dots() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:s=\"s\"><t:list-style s:name=\"L1\"><t:list-level-style-number t:level=\"1\"/><t:list-level-style-bullet t:level=\"2\"/></t:list-style><o:text><t:list t:style-name=\"L1\"><t:list-item><t:p>one</t:p><t:list><t:list-item><t:p>dot</t:p></t:list-item></t:list></t:list-item></t:list></o:text></o:c>").unwrap();
+        let d = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::List { ordered: true, items, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        assert!(matches!(&items[0][1], Block::List { ordered: false, .. }), "{:?}", d.blocks);
     }
 
     #[test]
@@ -415,6 +504,12 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
         let d = convert_document_file(&dir.join("d.html"), DocFormat::Docx).unwrap();
         assert!(d.files[0].exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_caption_of_a_web_page_s_table_stands_above_it() {
+        let d = crate::doc_read::html("<table><caption>Prices in <b>2026</b></caption><tr><td>1</td></tr></table>", None);
+        assert!(matches!(&d.blocks[..], [Block::Para(s), Block::Table { .. }] if spans_text(s) == "Prices in 2026"), "{:?}", d.blocks);
     }
 
     #[test]

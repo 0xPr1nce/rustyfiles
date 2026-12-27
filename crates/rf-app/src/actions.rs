@@ -245,11 +245,10 @@ pub(crate) fn user_binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Res
     KeyBinding::load(keys, action, outside_text, false, None, cx)
 }
 
-/// Whether pressing these keys types a character into a text box: a single key that is a letter, a digit, a sign or the space bar,
-/// with no Ctrl, Alt or Windows key held (Shift only makes another character). Pure.
+/// Whether the first key types a character: a letter, digit, sign or space, with at most Shift held.
+/// Even the first key of a sequence like "g g" would make the text box wait for the next one (issue 6325).
 pub(crate) fn types_text(keys: &str) -> bool {
-    let mut strokes = keys.split_whitespace();
-    let (Some(stroke), None) = (strokes.next(), strokes.next()) else { return false };
+    let Some(stroke) = keys.split_whitespace().next() else { return false };
     // ("ctrl--" and "-" end with the minus key itself)
     let (mods, key) = if stroke == "-" {
         ("", "-")
@@ -354,6 +353,37 @@ impl ParentBackspace {
     pub(crate) fn reset(&mut self) {
         self.down = false;
     }
+}
+
+/// Whether the key is Enter with AltGr, as Windows sends it: Ctrl+Alt+Enter with the right Alt.
+#[cfg(any(windows, test))]
+fn is_altgr_enter(key: &Keystroke, altgr: impl FnOnce() -> bool) -> bool {
+    let m = &key.modifiers;
+    key.key == "enter" && m.control && m.alt && !m.shift && !m.platform && altgr()
+}
+
+/// AltGr+Enter in the file list is Alt+Enter, not Ctrl+Alt+Enter (issue 4572): on a layout with an AltGr key, the right Alt opened
+/// the folder in a new window where Alt+Enter shows Properties. Keys the user gave a command themselves stay that command's.
+/// Installed before the shortcut recorder, so that keys being recorded are still seen as recorded.
+#[cfg(windows)]
+pub fn altgr_enter(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, window, cx| {
+        let in_list = ev.context_stack.last().is_some_and(|c| c.contains(FOLDER_CTX));
+        if !in_list || !is_altgr_enter(&ev.keystroke, rf_win::inputlang::altgr_held) || crate::keymap_editor::capturing(cx).is_some() {
+            return;
+        }
+        if cx.global::<crate::settings::Settings>().keybindings.pairs().any(|(keys, _)| keys == "ctrl-alt-enter") {
+            return;
+        }
+        cx.stop_propagation();
+        let mut key = ev.keystroke.clone();
+        key.modifiers.control = false;
+        // (once this key is done with)
+        window.defer(cx, move |window, cx| {
+            window.dispatch_keystroke(key, cx);
+        });
+    })
+    .detach();
 }
 
 /// History navigation shortcuts: Alt+Left/Right plus hardware browser Back/Forward keys
@@ -640,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn only_enter_with_altgr_is_taken_for_alt_enter() {
+        assert!(super::is_altgr_enter(&key("ctrl-alt-enter"), || true));
+        assert!(!super::is_altgr_enter(&key("ctrl-alt-enter"), || false), "left Ctrl + left Alt opens a new window");
+        for other in ["enter", "alt-enter", "ctrl-enter", "ctrl-alt-shift-enter", "ctrl-alt-win-enter", "ctrl-alt-d"] {
+            assert!(!super::is_altgr_enter(&key(other), || true), "{other}");
+        }
+    }
+
+    #[test]
     fn parent_backspace_navigates_once_until_release() {
         let mut state = ParentBackspace::default();
         let backspace = key("backspace");
@@ -744,10 +783,10 @@ mod tests {
     #[test]
     fn a_shortcut_that_types_a_character_is_known_from_one_that_does_not() {
         // (issue 1031: F as the shortcut for a new folder)
-        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ"] {
+        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ", "g g", "shift-f ctrl-n", "space g"] {
             assert!(types_text(keys), "{keys}");
         }
-        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", "back", "forward", ""] {
+        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "ctrl-k g", "f2 g", "back", "forward", ""] {
             assert!(!types_text(keys), "{keys}");
         }
     }

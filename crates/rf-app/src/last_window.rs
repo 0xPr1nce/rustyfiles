@@ -98,7 +98,12 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
                 let still_idle = cx.update(|cx| !crate::workspace::any_main_window(cx) && !crate::shell::desktop::window_open(cx));
                 if still_idle {
                     log_gpu("gpu: 20 s in the tray, before the working set trim");
-                    cx.background_executor().spawn(async { rf_win::memory::trim_working_set() }).await;
+                    cx.background_executor()
+                        .spawn(async {
+                            crate::image_cache::drop_shared_thumbs();
+                            rf_win::memory::trim_working_set()
+                        })
+                        .await;
                     log_gpu("gpu: 20 s in the tray, after the working set trim");
                 }
             })

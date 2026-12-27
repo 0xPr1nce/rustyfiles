@@ -658,10 +658,17 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-/// An entry's heatmap tint (see [`heat_fill`]): by the later of its modified and created times, as a downloaded or copied file
-/// keeps the date it was modified at its source and only its creation tells when it arrived here.
+/// The timestamp the heatmap and File age column use for `e` (issue 6503).
+fn heat_time(e: &Entry, date: crate::settings::HeatDate) -> i64 {
+    match date {
+        crate::settings::HeatDate::Latest => e.modified_ms.max(e.created_ms),
+        crate::settings::HeatDate::Modified => e.modified_ms,
+    }
+}
+
+/// An entry's heatmap tint (see [`heat_fill`]): by the chosen date (`heatmap_date`).
 fn entry_heat(e: &Entry, now: i64, dark: bool) -> Option<Hsla> {
-    heat_fill(e.modified_ms.max(e.created_ms), now, dark)
+    heat_fill(heat_time(e, crate::settings::heatmap_date()), now, dark)
 }
 
 /// One line of the GROUPED Grid (issue 130: "grouping is only drawn in the Details view"). The list draws lines of one height,
@@ -2282,6 +2289,15 @@ pub struct FolderView {
     cloud_recovery: Option<crate::hyperdrive::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
+    /// The folder shown could not be watched, so it does not refresh by itself (see [`Self::not_watched`]).
+    watch_trouble: Option<NotWatched>,
+    /// When it is tried again by itself.
+    watch_schedule: crate::retry::Schedule,
+    /// When the last try to watch began, and whether it is still under way (a share that does not answer can take long).
+    watch_tried_at: Option<Instant>,
+    watch_trying: bool,
+    /// The folder could not be read again: it is gone, most likely, and what watched it went with it (see [`watch_anew`]).
+    reread_failed: bool,
     load_started: Instant,
     _load_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -2905,6 +2921,11 @@ impl FolderView {
             #[cfg(windows)]
             cloud_recovery: None,
             watch_gen: 0,
+            watch_trouble: None,
+            watch_schedule: Default::default(),
+            watch_tried_at: None,
+            watch_trying: false,
+            reread_failed: false,
             load_started: Instant::now(),
             _load_task: None,
             scroll: UniformListScrollHandle::new(),
@@ -3200,6 +3221,12 @@ impl FolderView {
     }
 
     pub fn navigate(&mut self, to: Location, cx: &mut Context<Self>) {
+        // a pinned folder of a network share (Home's tile, a bookmark) is no path: the window connects the share first (issue 6358)
+        #[cfg(target_os = "linux")]
+        if let Some(address) = to.path().and_then(crate::workspace::network_pin::in_pin) {
+            cx.emit(FolderEvent::ConnectNetwork(address, None));
+            return;
+        }
         // Settings → "This PC opens Home": the drives are on Home too (and This PC is never put in the history)
         let to = if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, &to) { Location::Home } else { to };
         // the subfolders of a compared tab: the other pane opens the same folder (`compare::compare_follow`), once this one is done
@@ -3278,6 +3305,7 @@ impl FolderView {
     /// Keeps where the list stands in the folder it shows now, for a Back or an Up that returns to it (`scroll_memory`).
     fn remember_scroll(&mut self) {
         const KEPT: usize = 64;
+        self.keep_list_as_column();
         let Some(path) = self.location().path().map(Path::to_path_buf) else { return };
         self.fold_memory.keep(&path, self.group, &self.collapsed);
         let y = self.scroll.0.borrow().base_handle.offset().y;
@@ -3472,6 +3500,42 @@ impl FolderView {
         self.column_reads.forget(dir);
     }
 
+    /// What a side column leaves out of its folder: what the list leaves out, but for the words and the picks of its filter.
+    fn column_filter(&self) -> Filter {
+        Filter {
+            show_hidden: self.filter.show_hidden,
+            show_system: self.filter.show_system,
+            dot_hidden: self.filter.dot_hidden,
+            hide_names: self.filter.hide_names.clone(),
+            patterns: self.filter.patterns.clone(),
+            folders_only: self.filter.folders_only,
+            ..Default::default()
+        }
+    }
+
+    /// The list's folder is about to be left: its rows are kept for the side column it becomes. WHY (issue 6507, a video: "the columns
+    /// briefly flicker or blink"): that column was read from the disk again and stood empty until the answer came.
+    fn keep_list_as_column(&mut self) {
+        if self.view_mode != ViewMode::Columns || self.loading || self.error.is_some() || self.entries.len() > KEPT_COLUMN_MOST {
+            return;
+        }
+        let Location::Path(dir) = self.location() else { return };
+        let (dir, filter, sort) = (dir.clone(), self.column_filter(), self.sort);
+        let shown = filter.prepare();
+        let mut rows: Vec<Entry> = self.entries.iter().filter(|e| shown.accepts(e)).cloned().collect();
+        rows.sort_by(|a, b| sort.compare(a, b));
+        self.column_reads.forget(&dir);
+        self.column_cache.insert(dir, Arc::new(rows));
+    }
+
+    /// The rows a side column showed of the list's folder, while the list itself is still being read and has none.
+    fn rows_until_read(&self) -> Option<Arc<Vec<Entry>>> {
+        if self.view_mode != ViewMode::Columns || !self.loading || !self.visible.is_empty() {
+            return None;
+        }
+        self.column_cache.get(self.current_dir()?.as_path()).filter(|rows| !rows.is_empty()).cloned()
+    }
+
     fn ensure_column(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // (listed with other types or another order: everything is listed again)
         let now = (self.filter.patterns.clone(), self.filter.folders_only, self.sort);
@@ -3492,15 +3556,7 @@ impl FolderView {
         // app's Open window in Columns, "Programs" chosen as the type): a side column listed every file in the default order, and
         // the moment one of its files was clicked it became the current column, lost every file of another type and took the list's
         // order, so its content jumped under the pointer.
-        let shown = Filter {
-            show_hidden: self.filter.show_hidden,
-            show_system: self.filter.show_system,
-            dot_hidden: self.filter.dot_hidden,
-            hide_names: self.filter.hide_names.clone(),
-            patterns: self.filter.patterns.clone(),
-            folders_only: self.filter.folders_only,
-            ..Default::default()
-        };
+        let shown = self.column_filter();
         let spec = self.column_sort(&dir, cx);
         let d2 = dir.clone();
         let work = cx.background_spawn(async move {
@@ -3514,7 +3570,7 @@ impl FolderView {
                     }
                 }
                 None => {
-                    let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+                    let _ = rf_win::list_dir(&d2, SIDE_COLUMN_BATCH, &|| false, &mut |b| v.extend(b));
                 }
             }
             let shown = shown.prepare();
@@ -3522,6 +3578,16 @@ impl FolderView {
             v.sort_by(|a, b| spec.compare(a, b));
             v
         });
+        let slow = dir.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_LOAD).await;
+            let _ = this.update(cx, |t, cx| {
+                if t.column_reads.is_slow(&slow) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let v = work.await;
             let _ = this.update(cx, |t, cx| {
@@ -3644,6 +3710,7 @@ impl FolderView {
                     )
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
                     .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, is_dir, &p, Some(cx.entity().downgrade())))
+                    .map(|d| file_drag_source(d, cx))
                     .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                         this.item_hover(vi, *on, window, cx);
                         if hover_select {
@@ -3775,11 +3842,17 @@ impl FolderView {
                     }
                 }
             }
-            strip = strip.child(static_column(("col-anc", k).into(), dir.clone(), list, width, Some(on_path), Some(handle), p, entity.clone()))
+            strip = strip.child(static_column(("col-anc", k).into(), dir.clone(), list, self.column_reads.is_slow(&dir), width, Some(on_path), Some(handle), p, entity.clone()))
                 .child(self.folder_divider(dir, width, k, p, cx));
         }
         let count = self.visible.len();
-        strip = strip.child(
+        // (the folder just opened was a side column: its rows stay until the list has its own, issue 6507)
+        let until_read = self.rows_until_read().zip(cur.clone()).map(|(rows, dir)| {
+            let width = self.active_column_width();
+            let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
+            static_column("col-next".into(), dir, Some(rows), false, width, None, Some(handle), p, entity.clone()).into_any_element()
+        });
+        strip = strip.child(if let Some(column) = until_read { column } else {
             div()
                 .w(self.active_column_width() - if cur.is_some() { DIVIDER_W } else { px(0.) })
                 .flex_shrink_0()
@@ -3794,8 +3867,9 @@ impl FolderView {
                         .p_1(),
                 )
                 // the thin scrollbar of the other layouts (issue 560)
-                .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode()))),
-        );
+                .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode())))
+                .into_any_element()
+        });
         if let Some(dir) = cur {
             strip = strip.child(self.folder_divider(dir, self.active_column_width(), current_index, p, cx));
         }
@@ -3804,7 +3878,7 @@ impl FolderView {
             let list = self.column_cache.get(&nd).cloned();
             // (its scroll position is kept too: a click in it makes it the list's column, which starts where it stood)
             let handle = self.col_scrolls.entry(nd.clone()).or_insert_with(UniformListScrollHandle::new).clone();
-            strip = strip.child(static_column("col-next".into(), nd.clone(), list, width, None, Some(handle), p, entity))
+            strip = strip.child(static_column("col-next".into(), nd.clone(), list, self.column_reads.is_slow(&nd), width, None, Some(handle), p, entity))
                 .child(self.folder_divider(nd, width, current_index + 1, p, cx));
         }
         // the columns pass the window's width with no bar to scroll through them (issue 3572). Hover reveals it as well as scrolling:
@@ -4064,6 +4138,10 @@ impl FolderView {
             self.refresh_overlays(cx);
             self.sync_refresh(cx);
             self.load_inner(true, cx);
+            // the folder could not be watched: whatever kept it from being watched may be over by now (issue 6346)
+            if self.watch_trouble.is_some() {
+                self.start_watch(cx);
+            }
         } else {
             self.load(cx);
         }
@@ -4528,9 +4606,35 @@ impl FolderView {
         .detach();
     }
 
+    /// Why the folder shown does not refresh by itself, for the notice at the window's foot (`notices::folder_strip`, issue 6346). None
+    /// for a place that is never watched, and for a folder that shows an error of its own instead of its items.
+    pub(crate) fn not_watched(&self) -> Option<&NotWatched> {
+        self.watch_trouble.as_ref().filter(|n| self.error.is_none() && !self.is_search() && self.location().path() == Some(n.folder.as_path()))
+    }
+
     fn start_watch(&mut self, cx: &mut Context<Self>) {
+        self.watch_schedule = Default::default();
+        self.try_watch(false, cx);
+    }
+
+    /// The window or the tab came to the front: whatever kept its folder from being watched may be over, and the next scheduled try can
+    /// be hours away (issue 6346). Not once the tries have ended: the notice says that only Refresh tries then.
+    pub(crate) fn shown_again(&mut self, cx: &mut Context<Self>) {
+        let lately = self.watch_tried_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        if self.watch_trouble.as_ref().is_some_and(|n| !n.gave_up) && !self.watch_trying && !lately {
+            self.try_watch(false, cx);
+        }
+    }
+
+    /// `listed`: the folder was read before this, so what changed since then is still to be read.
+    fn try_watch(&mut self, listed: bool, cx: &mut Context<Self>) {
         self._watch = None;
         self._watch_task = None;
+        self.watch_trying = false;
+        // (kept while the same folder is tried again, so that the notice does not flicker on a refresh)
+        if self.watch_trouble.as_ref().is_some_and(|n| self.location().path() != Some(n.folder.as_path())) {
+            self.watch_trouble = None;
+        }
         if self.is_search() {
             return;
         }
@@ -4538,6 +4642,11 @@ impl FolderView {
         if rf_win::ftp::is_remote(&path) {
             return; // no change notifications over FTP; F5 refreshes
         }
+        let folder = path.clone();
+        self.watch_trying = true;
+        self.watch_tried_at = Some(Instant::now());
+        // (the log has it from the first time)
+        let again = self.watch_trouble.is_some();
         let (tx, mut rx) = mpsc::unbounded::<Option<Vec<(String, Option<Entry>)>>>();
         // a plain folder is patched with what changed; inside an archive it is listed again
         // (read from the names alone: asking the disk here, on the UI thread, held the window for the seconds a WSL distribution
@@ -4557,7 +4666,7 @@ impl FolderView {
                         let _ = tx.unbounded_send(None);
                     }
                 });
-                return watched.map_err(|e| watch_failed(&dir, &e)).ok();
+                return watched.map_err(|e| watch_failed(&dir, path, again, &e));
             }
             let dir = path.clone();
             rf_win::watch::watch_dir_changes(&path, std::time::Duration::from_millis(150), move |ch| {
@@ -4568,25 +4677,55 @@ impl FolderView {
                     .flatten();
                 let _ = tx.unbounded_send(patch);
             })
-            .map_err(|e| watch_failed(&path, &e))
-            .ok()
+            .map_err(|e| watch_failed(&path, path.clone(), again, &e))
         });
         self.watch_gen += 1;
         let generation = self.watch_gen;
         self._watch_task = Some(cx.spawn(async move |this, cx| {
-            let Some(w) = setup.await else { return };
-            let keep = this
-                .update(cx, |v, _| {
-                    if v.watch_gen == generation {
-                        v._watch = Some(w);
-                        true
-                    } else {
-                        false
+            let (w, mut outcome) = match setup.await {
+                Ok(w) => (Some(w), Ok(())),
+                Err(trouble) => (None, Err(trouble)),
+            };
+            let tried = this.update(cx, |v, cx| {
+                if v.watch_gen != generation {
+                    return None;
+                }
+                let missed = listed && w.is_some();
+                v._watch = w;
+                v.watch_trying = false;
+                let mut wait = None;
+                if let Err(Some(n)) = &mut outcome
+                    && !n.gave_up
+                {
+                    wait = v.watch_schedule.failed(Instant::now());
+                    n.gave_up = wait.is_none();
+                }
+                let mut tried = watch_tried(&mut v.watch_trouble, &folder, outcome);
+                tried.reread |= missed;
+                if tried.redraw {
+                    cx.notify();
+                }
+                if let Some(wait) = wait {
+                    v.watch_again_in(wait, cx);
+                }
+                Some(tried)
+            });
+            let Ok(Some(tried)) = tried else { return };
+            // What changed while nothing watched is read now that the watch is in place, so that nothing falls between the two. (A
+            // listing under way may have read the folder before that: once more after it. Changes meanwhile wait in `rx`.)
+            while tried.reread {
+                let done = this.update(cx, |v, cx| {
+                    if v.loading {
+                        return false;
                     }
-                })
-                .unwrap_or(false);
-            if !keep {
-                return;
+                    v.overlay_again.files_changed_unnamed(Instant::now());
+                    v.soft_reload(cx);
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(200)).await;
             }
             while let Some(patch) = rx.next().await {
                 let r = this.update(cx, |v, cx| match patch {
@@ -4601,6 +4740,21 @@ impl FolderView {
                 }
             }
         }));
+    }
+
+    /// Tries once more to watch a folder that could not be watched: the limit in the way may be free again, and the folder then
+    /// refreshes by itself without anybody asking (issue 6346). Ends with the view, and with any newer try.
+    fn watch_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
+        let generation = self.watch_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.watch_gen == generation && v.watch_trouble.is_some() {
+                    v.try_watch(false, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn selected_is_single_dir(&self) -> bool {
@@ -4655,6 +4809,7 @@ impl FolderView {
             self.soft_pending = Some(Vec::new());
             self.soft_started = Instant::now();
         } else {
+            self.reread_failed = false;
             self.nav_anim = None;
             self.soft_pending = None;
             Arc::make_mut(&mut self.entries).clear();
@@ -5623,6 +5778,8 @@ impl FolderView {
         // Skipped when the folder was activated by clicking its empty space (issue 857).
         if self.view_mode == ViewMode::Columns && self.cursor.is_none() && self.reselect.is_none() && !self.loading {
             let skip = self.col_no_autoselect.take().is_some_and(|d| self.location().path() == Some(d.as_path()));
+            // (or never, with Settings → "Open folders with nothing selected in the column view": issue 6385)
+            let skip = skip || cx.global::<crate::settings::Settings>().column_view_open_unselected;
             if !skip && !self.visible.is_empty() {
                 self.select_only(0);
             }
@@ -5662,12 +5819,21 @@ impl FolderView {
                         && rf_win::gvfs::wants_share_login(&e) =>
                 {
                     self.loading = false;
+                    self.reread_failed = true;
                     if let Some(root) = self.location().path().and_then(rf_win::network::server_root) {
                         cx.emit(FolderEvent::NetworkSharePassword(root, rf_win::gvfs::share_login_refused(&e)));
                     }
                     return;
                 }
-                Msg::Done(_) => done = true,
+                Msg::Done(r) => {
+                    done = true;
+                    let failed_before = std::mem::replace(&mut self.reread_failed, r.is_err());
+                    // (Windows is left as it was: there a folder that is gone is left for its parent, above)
+                    if cfg!(target_os = "linux") && r.is_ok() && watch_anew(self._watch.is_some(), self.watch_trying, self.watch_trouble.is_some(), failed_before) {
+                        self.watch_schedule = Default::default();
+                        self.try_watch(true, cx);
+                    }
+                }
             }
         }
         if !done {
@@ -5733,8 +5899,19 @@ impl FolderView {
     fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, patched: Option<(&[u32], usize)>, cx: &mut Context<Self>) {
         let (was_selected, applying) = (self.selected.len(), Instant::now());
         let old_selected: Vec<u32> = if patched.is_some() { self.selected.iter().copied().collect() } else { Vec::new() };
-        let selected_names: HashSet<Arc<str>> =
-            self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
+        // For patched updates, `patch_entries` guarantees any name placed into `kept..new_entries.len()` had its previous index
+        // marked `u32::MAX` in `remap`, so only those replaced selected indices need hashing (and pure deletions need none).
+        let selected_names: HashSet<Arc<str>> = match patched {
+            Some((_, kept)) if kept == new_entries.len() => HashSet::new(),
+            Some((remap, _)) => self
+                .selected
+                .iter()
+                .copied()
+                .filter(|&i| remap.get(i as usize).copied() == Some(u32::MAX))
+                .map(|i| self.entries[i as usize].name.clone())
+                .collect(),
+            None => self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect(),
+        };
         let old_cursor = self.cursor;
         let old_anchor = self.anchor;
         let cursor_name = self.cursor.and_then(|c| self.visible.get(c)).map(|&i| self.entries[i as usize].name.clone());
@@ -5878,7 +6055,7 @@ impl FolderView {
             };
             match self.filter.picks.tagged_paths() {
                 Some(paths) => {
-                    let tagged = |i: u32| self.entries[i as usize].is_dir() || self.path_of(i).is_some_and(|p| paths.contains(&rf_core::navtree::norm(&p)));
+                    let tagged = |i: u32| self.entries[i as usize].is_dir() || self.path_of(i).is_some_and(|p| paths.contains(&rf_core::navtree::norm(&p)) != self.filter.picks.without_tagged);
                     view_of_kept(&self.entries, view.sorted, Some(&tagged), &self.filter, self.sort, self.sort_then, self.group, extra)
                 }
                 None => view,
@@ -7894,9 +8071,18 @@ impl FolderView {
             .then(|| self.path_of(ei))
             .flatten()
             .filter(|path| !rf_win::ftp::is_remote(path) && !crate::archive_view::is_browsable_path(path));
+        // Settings › "Small pictures at their real size" (issue 2542). Not for a phone's item, which has no folder here: its picture is
+        // the small one the phone keeps, whatever the photo's size.
+        let real_size = thumbs_on
+            && parent.is_some()
+            && matches!(style, GridStyle::Tiles | GridStyle::Cards)
+            && cx.global::<crate::settings::Settings>().thumb_real_size
+            && icons::thumbnail_tells_real_size(e);
         let thumb = parent.and_then(|d| {
             self.images.update(cx, |c, cx| {
-                if thumbs_on && sound.is_none() {
+                if real_size {
+                    c.thumbnail_real(d, e, thumb_px, box_px, cx)
+                } else if thumbs_on && sound.is_none() {
                     c.thumbnail_fit(d, e, thumb_px, box_px, cx)
                 } else {
                     // (the tile's own size: the 32 px list icon stretched over a tile was blurred, issue 253)
@@ -7948,12 +8134,14 @@ impl FolderView {
                 // width and took its height from its proportions, out of the tile, whatever `ObjectFit::Contain` was asked for.
                 let size = im.size(0);
                 let (iw, ih) = ((size.width.0 as f32).max(1.0), (size.height.0 as f32).max(1.0));
-                let (fw, fh) = if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) };
+                let own = (real_size && !placeholder).then(|| own_picture_size(iw, ih, visual_px, window.scale_factor())).flatten();
+                let (fw, fh) = own.unwrap_or_else(|| if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) });
                 // an animated pack icon needs an element id: GPUI keeps the frame it is on in that element's state
                 let animated = im.frame_count() > 1;
-                let pic = img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb, |i| i.rounded(px(4.)));
+                let pic = img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb && own.is_none(), |i| i.rounded(px(4.)));
                 let pic = if animated { pic.id(("anim-icon", ei as usize)).into_any_element() } else { pic.into_any_element() };
-                (pic, visual_px, (fw, fh))
+                // (a small picture at its own size: the app's mark goes to the tile's corner, on the picture's own it would cover it)
+                (pic, visual_px, if own.is_some() { (visual_px, visual_px) } else { (fw, fh) })
             }
             None => {
                 let side = visual_px * icon::TILE_FALLBACK;
@@ -8451,6 +8639,7 @@ impl FolderView {
             )
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
             .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
+            .map(|d| file_drag_source(d, cx))
             // Settings → "Select files and folders on hover"; in a sliced row the tile's fill follows the whole tile.
             .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                 let sliced = part.is_some();
@@ -10534,6 +10723,26 @@ impl FolderView {
         true
     }
 
+    /// Where files let go on this folder go. `None` where there is no folder to take them (Home, a tag).
+    pub(crate) fn drop_dest(&self) -> Option<PathBuf> {
+        self.current_dir().or_else(|| self.shell_dest())
+    }
+
+    /// Files let go on the folder itself: its list, or the status bar under it.
+    pub(crate) fn drop_here(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        self.drag_edge = None;
+        self.ring.end();
+        if let Some(dir) = self.current_dir() {
+            drop_and_select(cx.entity().downgrade(), paths, dir, cx);
+        } else if let Some(dest) = self.shell_dest() {
+            // a phone's folder: Windows' engine copies onto the device, then the folder is read again (issue 221)
+            let view = cx.entity().downgrade();
+            crate::workspace::drop_files_then(paths, dest, cx, move |_, cx| {
+                let _ = view.update(cx, |v, cx| v.refresh(cx));
+            });
+        }
+    }
+
     fn drag_near_edge(&mut self, speed: f32, window: &mut Window, cx: &mut Context<Self>) {
         if speed == 0. {
             self.drag_edge = None;
@@ -10992,7 +11201,8 @@ impl FolderView {
         crate::sound_tiles::stop(cx);
         // Home's recent item, from rustyfiles' menu on it
         if let Some(path) = self.home_target() {
-            if path.is_dir() {
+            // (a pinned network address is no path to look at: `navigate` connects its share, issue 6358)
+            if crate::workspace::network_pin::opens_as_folder(&path) {
                 self.navigate(Location::Path(path), cx);
             } else {
                 open_in_background(path, cx);
@@ -12223,6 +12433,7 @@ impl FolderView {
                     }),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
+                .map(|d| file_drag_source(d, cx))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     let hit_name = this.hits_name(ei, ev.position);
                     let middle_up = cx.global::<crate::settings::Settings>().middle_click_up;
@@ -12296,9 +12507,8 @@ impl FolderView {
                     cells.extend(sync_cell.map(|c| (ColKey::Sync, c.into_any_element())));
                     cells.extend(commit_cells);
                     cells.extend(age_now.map(|now| {
-                        // the later of modified and created, as the tint of the other views (a copied file keeps its source's date);
                         // minutes rounded as Date modified's "22 min ago" is, so that the two agree
-                        let changed = e.modified_ms.max(e.created_ms);
+                        let changed = heat_time(e, crate::settings::heatmap_date());
                         let badge = heat_minutes(changed, now).zip(heat_badge(changed, now, p.dark, p.liquid)).map(|(m, badge)| {
                             h_flex()
                                 .w(age_badge_w)
@@ -12489,7 +12699,7 @@ impl FolderView {
             } else {
                 empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element()
             }
-        } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD {
+        } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD && self.rows_until_read().is_none() {
             let text = self.search_stage.map_or_else(|| t!("Yükleniyor…").to_string(), |s| s.text().to_string());
             empty_state(p, L::LoaderCircle, text, "").into_any_element()
         } else if shown == 0 && !self.loading {
@@ -12939,17 +13149,7 @@ impl FolderView {
                         this.drag_near_edge(speed, window, cx);
                     }))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                        this.drag_edge = None;
-                        this.ring.end();
-                        if let Some(dir) = this.current_dir() {
-                            drop_and_select(cx.entity().downgrade(), paths, dir, cx);
-                        } else if let Some(dest) = this.shell_dest() {
-                            // a phone's folder: Windows' engine copies onto the device, then the folder is read again (issue 221)
-                            let view = cx.entity().downgrade();
-                            crate::workspace::drop_files_then(paths, dest, cx, move |_, cx| {
-                                let _ = view.update(cx, |v, cx| v.refresh(cx));
-                            });
-                        }
+                        this.drop_here(paths, cx);
                     }))
                     .children(parent_row)
                     .child(body)
@@ -13621,7 +13821,13 @@ impl FolderView {
                             .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::td(&name))),
                     )
                     .child(div().text_xs().text_color(p.text_secondary).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::items(count)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
+                    .on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(items) = crate::tags::sidebar_menu(id, &cx.global::<crate::tags::Tags>().0) {
+                            crate::fluent_menu::show_context(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+                        }
+                    }),
             );
         }
 
@@ -13873,6 +14079,8 @@ impl FolderView {
                                             s.recent_removed.push((remove_path.clone(), at));
                                         }
                                     }));
+                                } else if matches!(outcome, rf_win::ctxmenu::MenuOutcome::Invoked(_)) {
+                                    cx.update(|cx| crate::workspace::forget_deleted_recent(cx, vec![remove_path.clone()]));
                                 }
                             })
                             .detach();
@@ -14634,6 +14842,20 @@ mod tile_tests {
         assert_eq!(picture_px(32, px(20.), 1.75), 35, "the List layout");
     }
 
+    /// Issue 2542: a picture smaller than its tile keeps its own pixels on the screen at every display scale; one that fills the tile,
+    /// or was made to fit it, is left to be fitted as always.
+    #[test]
+    fn a_small_picture_is_drawn_at_its_own_size() {
+        use super::own_picture_size;
+        use gpui::px;
+        assert_eq!(own_picture_size(16., 16., px(96.), 1.0), Some((px(16.), px(16.))));
+        assert_eq!(own_picture_size(64., 32., px(96.), 2.0), Some((px(32.), px(16.))), "200 %: a pixel of its own is one of the screen's");
+        assert_eq!(own_picture_size(96., 58., px(96.), 1.0), None, "as wide as the tile");
+        assert_eq!(own_picture_size(96., 58., px(96.), 1.5), Some((px(64.), px(58. / 1.5))), "150 %: the tile has 144 px");
+        assert_eq!(own_picture_size(200., 40., px(96.), 1.0), None, "low but wider than the tile");
+        assert_eq!(own_picture_size(105., 70., px(59.8), 1.75), None, "made to fit a box of 104.65 px, rounded up");
+    }
+
     /// A card with all four lines (a file: name, type, size, date) keeps them inside itself, and two cards' texts stand further
     /// apart than two lines of one card: the eye has to see which lines belong together (issue 366).
     #[test]
@@ -15135,12 +15357,66 @@ fn shown_name(e: &Entry, ext: ExtDisplay) -> String {
 /// A place that is no folder has nothing to watch and nothing to warn about, it is shown with its error. One way to get there is
 /// an argument another program started us with that is no path at all (in a user's log: "Exportación rápida: C:\Users\User\"),
 /// which is shown here once Explorer has handed it back (see `run`).
-fn watch_failed(path: &std::path::Path, e: &impl std::fmt::Display) {
-    if path.is_dir() {
-        log::warn!("watch {path:?}: {e}");
-    } else {
+///
+/// On Linux the window says it as well, about `shown`, the folder listed there (issue 6346): the system's limits for watching are
+/// shared by all programs and are reached in an ordinary session, and the folder then looked up to date when it was not.
+/// `again`: it failed before and was said in the log then.
+fn watch_failed(path: &std::path::Path, shown: PathBuf, again: bool, e: &anyhow::Error) -> Option<NotWatched> {
+    if !path.is_dir() {
         log::debug!("watch {path:?}: not a folder ({e})");
+        return None;
     }
+    if !again {
+        log::warn!("watch {path:?}: {e}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let why = rf_win::watch::why(e);
+        Some(NotWatched { folder: shown, limit: why.limit, error: why.error, gave_up: why.never })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = shown;
+        None
+    }
+}
+
+/// Whether a folder that was just read again has to be watched again. A folder that was gone and was made again looks the same, but
+/// nothing watches the new one: the try to watch it found no folder, or what watched it ended with the old one, and it stayed as it
+/// was at the last Refresh (issue 6346). Not while a try is under way, nor when one failed: that one is tried again by itself.
+fn watch_anew(watched: bool, trying: bool, trouble: bool, failed_before: bool) -> bool {
+    !trying && !trouble && (!watched || failed_before)
+}
+
+/// What follows a try to watch a folder.
+#[derive(Debug, PartialEq, Eq)]
+struct WatchTried {
+    /// The notice appears, changes or goes.
+    redraw: bool,
+    /// The list may be old: read the folder again.
+    reread: bool,
+}
+
+/// Enters the outcome of a try to watch `folder` in the view's `trouble`. (A failure without a reason: there is no folder there.)
+fn watch_tried(trouble: &mut Option<NotWatched>, folder: &Path, outcome: Result<(), Option<NotWatched>>) -> WatchTried {
+    if outcome.is_ok() {
+        crate::notices::folder_watched(folder);
+    }
+    let now = outcome.err().flatten();
+    let tried = WatchTried { redraw: *trouble != now, reread: trouble.is_some() && now.is_none() };
+    *trouble = now;
+    tried
+}
+
+/// A folder that could not be watched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotWatched {
+    pub folder: PathBuf,
+    /// The system setting whose limit is reached, when that is the reason.
+    pub limit: Option<&'static str>,
+    pub error: String,
+    /// It is not tried again by itself any more, or trying cannot help.
+    pub gave_up: bool,
 }
 
 /// A name as a row shows it, for a name that is not an entry's yet (the new name of a rename under way): the whole name, or
@@ -15208,7 +15484,7 @@ fn marquee_scroll_speed(over: f32) -> f32 {
 
 #[derive(Default)]
 struct ColumnReads {
-    pending: std::collections::HashMap<PathBuf, u64>,
+    pending: std::collections::HashMap<PathBuf, (u64, Instant)>,
     generation: u64,
 }
 
@@ -15218,8 +15494,13 @@ impl ColumnReads {
             return None;
         }
         self.generation = self.generation.wrapping_add(1);
-        self.pending.insert(dir.to_path_buf(), self.generation);
+        self.pending.insert(dir.to_path_buf(), (self.generation, Instant::now()));
         Some(self.generation)
+    }
+
+    /// Whether this folder's read has lasted long enough to say so. Said at once, the word flashed at each click (issue 6507).
+    fn is_slow(&self, dir: &Path) -> bool {
+        self.pending.get(dir).is_some_and(|(_, since)| since.elapsed() >= SLOW_LOAD)
     }
 
     fn invalidate(&mut self) {
@@ -15232,7 +15513,7 @@ impl ColumnReads {
 
     fn finish(&mut self, dir: &Path, generation: u64) -> bool {
         // A read started before F5 or a folder update must neither fill the cache nor remove a newer read of the same folder.
-        if self.pending.get(dir) == Some(&generation) {
+        if self.pending.get(dir).is_some_and(|(g, _)| *g == generation) {
             self.pending.remove(dir);
             true
         } else {
@@ -15240,6 +15521,12 @@ impl ColumnReads {
         }
     }
 }
+
+/// How many items one read of a side column's folder hands over at a time.
+const SIDE_COLUMN_BATCH: usize = 4096;
+
+/// The largest folder whose rows are kept for a side column as it is left: they are copied and sorted on the interface thread.
+const KEPT_COLUMN_MOST: usize = 2000;
 
 const COL_W: Pixels = px(250.);
 
@@ -15376,6 +15663,7 @@ fn static_column(
     id: ElementId,
     dir: PathBuf,
     list: Option<Arc<Vec<Entry>>>,
+    slow: bool,
     width: Pixels,
     highlight: Option<String>,
     scroll: Option<UniformListScrollHandle>,
@@ -15399,7 +15687,7 @@ fn static_column(
         h.finish() as usize
     };
     let body: AnyElement = match list {
-        None => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Yükleniyor…")).into_any_element(),
+        None => div().p_3().text_xs().text_color(p.text_tertiary).when(slow, |d| d.child(t!("Yükleniyor…"))).into_any_element(),
         Some(list) if list.is_empty() => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Boş")).into_any_element(),
         Some(list) => {
             let n = list.len();
@@ -15678,6 +15966,12 @@ pub(crate) fn strip_rename_newlines(s: &str) -> String {
 /// a valid issue in 1.0.0", which rounded up to 16).
 fn picture_px(step: u32, visual: Pixels, scale: f32) -> u32 {
     step.max((f32::from(visual) * scale).ceil() as u32)
+}
+
+/// The size a picture of `w` x `h` pixels is drawn at to show each of its pixels as one of the screen's, when that is smaller than its
+/// square box of `visual`; `None` for one that fills the box (issue 2542).
+fn own_picture_size(w: f32, h: f32, visual: Pixels, scale: f32) -> Option<(Pixels, Pixels)> {
+    (w.max(h) < f32::from(visual) * scale).then(|| (px(w / scale), px(h / scale)))
 }
 
 /// A card's lines: its name and each line of facts under it (type, size, date), at Fluent's line heights for their text sizes
@@ -18109,6 +18403,76 @@ fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) 
     }
 }
 
+/// Linux: an item is a GPUI drag source as well. The press is followed here as on Windows (`on_drag_motion`), but the OLE drag that
+/// `start_drag_out` asks for does nothing on Linux (`rf_win::dnd::drag_out` is a stub there), so a drag out of the window handed
+/// nothing to the other program. With a GPUI drag running, GPUI gives the dragged files to the compositor as a `text/uri-list` once
+/// the held button leaves the window (Wayland; rf-gpui has no outbound drag on X11 yet). Inside the window the GPUI drag carries
+/// nothing that a drop target here takes, so what a drag does in rustyfiles stays as it was.
+#[cfg(target_os = "linux")]
+fn file_drag_source(row: Stateful<Div>, cx: &Context<FolderView>) -> Stateful<Div> {
+    let view = cx.entity().downgrade();
+    row.on_drag(DragOut(view), |_, _, _, cx| cx.new(|_| Empty))
+        .external_drag_payload(|d: &DragOut, _, cx| d.0.upgrade()?.read(cx).drag_out_payload())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn file_drag_source(row: Stateful<Div>, _cx: &Context<FolderView>) -> Stateful<Div> {
+    row
+}
+
+/// The GPUI drag of [`file_drag_source`]: the view whose selection it hands over.
+#[cfg(target_os = "linux")]
+struct DragOut(WeakEntity<FolderView>);
+
+#[cfg(target_os = "linux")]
+impl FolderView {
+    /// What a drag leaving the window gives the other program: the selection, once the press has become a drag of it (`start_drag_out`
+    /// ran, so no press is pending, and it is no selection box). Nothing while the press may still be a click or draws a box.
+    fn drag_out_payload(&self) -> Option<ExternalDragPayload> {
+        if self.drag_origin.is_some() || self.marquee.is_some() {
+            return None;
+        }
+        let items = self.acted_on().into_iter().filter_map(|i| Some((self.path_of(i)?, self.entries.get(i as usize)?.is_dir()))).collect();
+        drag_out_files(items, |p| (crate::archive_view::split(p).is_some() && !p.exists()) || rf_win::ftp::is_remote(p))
+    }
+}
+
+/// The files a drag out of the window offers, or none. Members of an archive and a server's items are not files on the disk: Windows
+/// extracts or downloads them before its drag starts (`start_drag_out`), which cannot wait here, where the files are asked for as the
+/// pointer crosses the window's edge. A selection holding any of them offers nothing rather than a part of itself.
+#[cfg(target_os = "linux")]
+fn drag_out_files(items: Vec<(PathBuf, bool)>, not_on_disk: impl Fn(&Path) -> bool) -> Option<ExternalDragPayload> {
+    if items.is_empty() {
+        return None;
+    }
+    if items.iter().any(|(p, _)| not_on_disk(p)) {
+        log::info!("drag: the selection holds items of an archive or a server, which a drag out of the window does not take on Linux yet");
+        return None;
+    }
+    Some(ExternalDragPayload::Files(FileDragPaths::new(items)))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod drag_out_tests {
+    use super::drag_out_files;
+    use gpui::{ExternalDragPayload, FileDragPaths};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_drag_out_offers_the_files_with_their_kind() {
+        let items = vec![(PathBuf::from("/home/u/a.txt"), false), (PathBuf::from("/home/u/photos"), true)];
+        assert_eq!(drag_out_files(items.clone(), |_| false), Some(ExternalDragPayload::Files(FileDragPaths::new(items))));
+    }
+
+    #[test]
+    fn nothing_is_offered_for_an_empty_selection_or_one_holding_items_not_on_the_disk() {
+        assert_eq!(drag_out_files(Vec::new(), |_| false), None);
+        let in_archive = Path::new("/home/u/a.zip/inner.txt");
+        let items = vec![(PathBuf::from("/home/u/b.txt"), false), (in_archive.to_path_buf(), false)];
+        assert_eq!(drag_out_files(items, |p| p == in_archive), None, "not a part of the selection");
+    }
+}
+
 /// Whether the keyboard is on the ".." row: it was put there and no item has the cursor since. Marked items let it stay only in
 /// Total Commander's keys (`tc_keys`), where the cursor moves over the marks; otherwise a selection means the keyboard is on items.
 fn parent_row_holds_keyboard(put_there: bool, no_cursor: bool, no_marks: bool, tc_keys: bool, not_renaming: bool) -> bool {
@@ -18678,6 +19042,13 @@ mod heatmap_tests {
         // a date in the future (a clock that was ahead) counts as just now
         assert_eq!(heat_fill(now + 3_600_000, now, true).map(|c| c.h), heat_fill(now, now, true).map(|c| c.h));
     }
+
+    #[test]
+    fn heat_time_respects_modified_only_setting() {
+        let e = super::Entry::new("restored.txt", rf_core::EntryKind::File, 10, 1_000, 5_000, 0);
+        assert_eq!(super::heat_time(&e, crate::settings::HeatDate::Latest), 5_000);
+        assert_eq!(super::heat_time(&e, crate::settings::HeatDate::Modified), 1_000);
+    }
 }
 
 #[cfg(test)]
@@ -19096,6 +19467,62 @@ mod rtl_lines_tests {
         let width = |s: &str| px(10. * s.chars().count() as f32);
         let name = "اب جد هوز حطي كلمن سعفص قرشت";
         assert_eq!(rtl_lines(name, px(100.), 3, &width), ["اب جد هوز", "حطي كلمن", "سعفص قرشت"]);
+    }
+}
+
+#[cfg(test)]
+mod not_watched_tests {
+    // (no `use super::*`: see `refresh_keeps_place_tests`)
+    use super::{NotWatched, WatchTried, watch_anew, watch_tried};
+    use std::path::Path;
+
+    /// Issue 6346: a folder deleted while its notice was up and then made again was listed by Refresh but never watched.
+    #[test]
+    fn a_folder_made_again_is_watched_again_once_it_is_read() {
+        let folder = Path::new("/not-watched-test/made-again");
+        let mut trouble = Some(NotWatched { folder: folder.into(), limit: None, error: "E".into(), gave_up: false });
+        assert!(!watch_anew(false, false, trouble.is_some(), false), "it is tried again by itself");
+        watch_tried(&mut trouble, folder, Err(None));
+        assert!(watch_anew(false, false, trouble.is_some(), true), "nothing watches it");
+        assert!(watch_anew(true, false, false, true), "what watched it ended with the old folder");
+        assert!(!watch_anew(true, false, false, false), "a watched folder keeps its watch");
+        assert!(!watch_anew(false, true, false, true), "one try at a time");
+    }
+
+    /// Issue 6346: the notice comes with the failure and stays while it lasts; once the folder is watched it goes, and the folder is
+    /// read again.
+    #[test]
+    fn the_notice_lasts_until_the_folder_is_watched_which_is_then_read_again() {
+        let folder = Path::new("/not-watched-test");
+        let failed = NotWatched { folder: folder.into(), limit: Some("fs.inotify.max_user_instances"), error: "E".into(), gave_up: false };
+        let quiet = WatchTried { redraw: false, reread: false };
+        let mut trouble = None;
+        assert_eq!(watch_tried(&mut trouble, folder, Ok(())), quiet, "the ordinary case reads nothing twice");
+        assert_eq!(watch_tried(&mut trouble, folder, Err(None)), quiet, "a place that is no folder");
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(failed.clone()))), WatchTried { redraw: true, reread: false });
+        assert_eq!(trouble, Some(failed.clone()));
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(failed.clone()))), WatchTried { redraw: false, reread: false });
+        let ended = NotWatched { gave_up: true, ..failed.clone() };
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(ended))), WatchTried { redraw: true, reread: false }, "it says that it ended");
+        assert_eq!(watch_tried(&mut trouble, folder, Ok(())), WatchTried { redraw: true, reread: true });
+        assert_eq!(trouble, None);
+        // the folder went away meanwhile: the list says so
+        trouble = Some(failed);
+        assert_eq!(watch_tried(&mut trouble, folder, Err(None)), WatchTried { redraw: true, reread: true });
+        assert_eq!(trouble, None);
+    }
+
+    /// OK hides the notice, not the trying: a folder that is watched again has news when that ends.
+    #[test]
+    fn an_answer_is_forgotten_when_the_folder_is_watched() {
+        let folder = Path::new("/not-watched-test/answered");
+        let failed = NotWatched { folder: folder.into(), limit: None, error: "E".into(), gave_up: false };
+        crate::notices::answer(&failed);
+        let mut trouble = None;
+        watch_tried(&mut trouble, folder, Err(Some(failed.clone())));
+        assert!(!crate::notices::has_news(&failed));
+        watch_tried(&mut trouble, folder, Ok(()));
+        assert!(crate::notices::has_news(&failed));
     }
 }
 

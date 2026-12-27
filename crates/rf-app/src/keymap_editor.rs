@@ -249,18 +249,12 @@ const MENU_KEYS: &[(&str, &str)] = &[
 ];
 
 /// The commands Settings' list does not have whose built-in keys (`actions::bind`) a custom shortcut takes over, as it is bound
-/// everywhere (issue 5006: F1 recorded for New tab, and the command palette lost it without a word): (name, keys as shown,
+/// everywhere (issue 5006): (name, keys as shown,
 /// action name). Compared with the listed ones by [`conflicts`]; the page has no rows for them.
 const UNLISTED_KEYS: &[(&str, &str, &str)] = &[
-    ("Komut paleti", "F1", "ToggleCommandPalette"),
-    ("Komut paleti", "Ctrl+Shift+P", "ToggleCommandPalette"),
     ("Aç", "Enter", "OpenSelected"),
-    ("DirectLook'ta aç", "Ctrl+Enter", "OpenInDirectLook"),
-    ("Yinele", "Ctrl+Y", "Redo"),
-    ("Tırnak içinde kopyala", "Ctrl+Alt+C", "CopyPathQuoted"),
     ("Sonraki alana geç", "Tab", "FocusNextPane"),
     ("Önceki alana geç", "Shift+Tab", "FocusPrevPane"),
-    ("Araç çubuğu", "Ctrl+Shift+B", "ToggleToolbar"),
     ("Numaralı sekmeye geç", "Ctrl+1", "SelectTab1"),
     ("Numaralı sekmeye geç", "Ctrl+2", "SelectTab2"),
     ("Numaralı sekmeye geç", "Ctrl+3", "SelectTab3"),
@@ -288,9 +282,10 @@ const UNLISTED_KEYS: &[(&str, &str, &str)] = &[
     ("Seçimi genişletme", "Shift+PageDown", "ExtendPageDown"),
 ];
 
-/// The other built-in keys (`actions::bind`) of commands Settings' list shows with one shortcut: (keys as shown, action name). A custom
+/// The other built-in keys (`actions::bind`) of commands in Settings: (keys as shown, action name). A custom
 /// shortcut on them takes them over like the shown ones (issue 6322: Ctrl+R recorded for Recycle Bin, and Refresh lost it without a word).
 const SECOND_KEYS: &[(&str, &str)] = &[
+    ("Ctrl+Shift+P", "ToggleCommandPalette"),
     ("Ctrl+R", "Refresh"),
     ("Ctrl+D", "DeleteItems"),
     ("Ctrl+Insert", "CopyItems"),
@@ -305,6 +300,17 @@ const SECOND_KEYS: &[(&str, &str)] = &[
     ("Forward", "GoForward"),
 ];
 
+/// A custom shortcut replaces both defaults, including in the Settings search index (issue 6322).
+pub fn row_keys(action: &str, primary: &str, custom: Option<&str>) -> String {
+    if let Some(keys) = custom {
+        return pretty(keys);
+    }
+    match SECOND_KEYS.iter().find(|(_, a)| *a == action) {
+        Some((other, _)) => format!("{primary} / {other}"),
+        None => primary.to_string(),
+    }
+}
+
 /// The keys a menu shows beside a command it lists with its built-in keys `built_in` ("Ctrl+Shift+C"): the user's own when Settings ›
 /// Keyboard shortcuts gave the command some (they replace the built-in ones, `actions::bind_defaults`), else `built_in`.
 pub fn menu_keys(built_in: &'static str, cx: &App) -> SharedString {
@@ -314,6 +320,33 @@ pub fn menu_keys(built_in: &'static str, cx: &App) -> SharedString {
         .and_then(|(_, action)| custom_keys(action, cx))
         .map(|keys| pretty(&keys).into())
         .unwrap_or_else(|| built_in.into())
+}
+
+/// A button's tooltip with the keys its command has now (issue 6326: a changed shortcut went on showing the built-in one): "Yenile  (F5)"
+/// says the user's own keys, and only "Yenile" once the shortcut was taken away. `built_in` are the built-in keys as the command's
+/// row in Settings has them; they are not read from `tip`, because some languages translate them ("Strg+T").
+pub fn current_tip(tip: &str, built_in: &str, cx: &App) -> String {
+    tip_with_keys(tip, built_in, &|action| custom_keys(action, cx))
+}
+
+fn tip_with_keys(tip: &str, built_in: &str, custom: &dyn Fn(&str) -> Option<String>) -> String {
+    let keys = command_of(built_in).and_then(|action| custom(&action));
+    let (Some(keys), Some((words, rest))) = (keys, tip.split_once("  (")) else { return tip.to_string() };
+    // (what follows the keys stays: "Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler")
+    let after = rest.split_once(')').map_or("", |(_, after)| after);
+    if is_cleared(&keys) { format!("{words}{after}") } else { format!("{words}  ({}){after}", pretty(&keys)) }
+}
+
+/// The action name of the command with these built-in keys: its keys in Settings, or its second ones (the palette's Ctrl+Shift+P).
+fn command_of(built_in: &str) -> Option<String> {
+    if built_in.is_empty() {
+        return None;
+    }
+    crate::command_palette::shortcut_entries()
+        .into_iter()
+        .find(|(_, keys, _)| *keys == built_in)
+        .map(|(_, _, action)| action)
+        .or_else(|| SECOND_KEYS.iter().find(|(keys, _)| *keys == built_in).map(|(_, action)| action.to_string()))
 }
 
 /// A shortcut as compared between commands: "Ctrl+Shift+K" and "ctrl-shift-k" are the same,
@@ -430,10 +463,37 @@ mod tests {
 
     #[test]
     fn the_commands_whose_keys_menus_show_are_commands_settings_lists() {
-        // (the action names a renamed command would no longer match; "Open" and "Redo" are not in Settings' list: they keep their keys)
+        // Open keeps its keys outside Settings.
         let entries = crate::command_palette::shortcut_entries();
         for (_, action) in super::MENU_KEYS {
-            assert!(entries.iter().any(|(_, _, a)| a == action) || ["OpenSelected", "Redo"].contains(action), "{action}");
+            assert!(entries.iter().any(|(_, _, a)| a == action) || *action == "OpenSelected", "{action}");
+        }
+    }
+
+    /// Issue 6326: the toolbar's tooltips went on naming F5 after Refresh was given another key.
+    #[test]
+    fn a_tooltip_names_the_keys_the_command_has_now() {
+        let tip = |tip: &str, built_in: &str, keys: Option<&str>| super::tip_with_keys(tip, built_in, &|_| keys.map(str::to_string));
+        assert_eq!(tip("Refresh  (F5)", "F5", None), "Refresh  (F5)");
+        assert_eq!(tip("Refresh  (F5)", "F5", Some("ctrl-f8")), "Refresh  (Ctrl+F8)");
+        assert_eq!(tip("Refresh  (F5)", "F5", Some(&super::cleared_key("Refresh"))), "Refresh");
+        // the words after the keys stay, and keys a language translates are replaced too
+        assert_eq!(tip("Neuer Tab  (Strg+T) · Rechtsklick: alle Tabs", "Ctrl+T", Some("f8")), "Neuer Tab  (F8) · Rechtsklick: alle Tabs");
+        assert_eq!(tip("New tab  (Ctrl+T) · right-click: all tabs", "Ctrl+T", Some(&super::cleared_key("NewTab"))), "New tab · right-click: all tabs");
+        // a button without keys
+        assert_eq!(tip("Shelf", "", Some("f8")), "Shelf");
+    }
+
+    #[test]
+    fn the_keys_in_the_toolbars_tooltips_belong_to_their_commands() {
+        for (keys, action) in [
+            ("Alt+←", "GoBack"), ("Alt+→", "GoForward"), ("Alt+↑", "GoUp"), ("F5", "Refresh"), ("Ctrl+F", "FocusSearch"),
+            ("Ctrl+Shift+P", "ToggleCommandPalette"), ("Ctrl+T", "NewTab"), ("Ctrl+Shift+N", "NewFolder"), ("Ctrl+X", "CutItems"),
+            ("Ctrl+C", "CopyItems"), ("Ctrl+V", "PasteItems"), ("F2", "RenameItem"), ("Del", "DeleteItems"), ("Alt+Enter", "Properties"),
+            ("F4", "EditFiles"), ("Ctrl+Shift+`", "OpenTerminal"), ("Ctrl+H", "ToggleHidden"), ("Ctrl+Shift+D", "ToggleDualPane"),
+            ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Redo"), ("Ctrl+Shift+G", "ToggleAllGroups"), ("Alt+P", "TogglePreview"),
+        ] {
+            assert_eq!(super::command_of(keys).as_deref(), Some(action), "{keys}");
         }
     }
 
@@ -530,9 +590,16 @@ mod tests {
         }
     }
 
-    /// Issue 5006: F1 recorded for New tab takes it from the command palette, which Settings' list does not have.
     #[test]
-    fn a_custom_shortcut_on_an_unlisted_commands_keys_is_reported() {
+    fn settings_shows_both_defaults_until_the_command_is_changed() {
+        assert_eq!(super::row_keys("Refresh", "F5", None), "F5 / Ctrl+R");
+        assert_eq!(super::row_keys("Refresh", "F5", Some("f9")), "F9");
+        assert_eq!(super::row_keys("Refresh", "F5", Some(&super::cleared_key("Refresh"))), "—");
+    }
+
+    /// Issue 5006: F1 recorded for New tab takes it from the command palette.
+    #[test]
+    fn a_custom_shortcut_on_the_command_palettes_keys_is_reported() {
         let entries = crate::command_palette::shortcut_entries();
         assert!(super::conflicts(&entries, &|_: &str| None).is_empty());
         let f1 = |a: &str| (a == "NewTab").then(|| "f1".to_string());

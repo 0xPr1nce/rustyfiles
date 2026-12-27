@@ -338,7 +338,7 @@ fn read_workbook(source: &Path) -> Result<Workbook> {
                         Data::Bool(b) => Cell::Bool(*b),
                         Data::DateTime(dt) => excel_date(dt),
                         Data::DateTimeIso(s) => Stamp::parse(s.trim_end_matches('Z')).map(Cell::Date).unwrap_or_else(|| Cell::Text(s.clone())),
-                        Data::DurationIso(s) => Cell::Text(s.clone()),
+                        Data::DurationIso(s) => Cell::Text(iso_duration(s).unwrap_or_else(|| s.clone())),
                         Data::Error(e) => Cell::Text(e.to_string()),
                     })
                     .collect::<Vec<_>>()
@@ -348,6 +348,31 @@ fn read_workbook(source: &Path) -> Result<Workbook> {
     }
     anyhow::ensure!(!sheets.is_empty(), "the workbook has no sheet with cells");
     Ok(sheets)
+}
+
+/// The time of an ODS cell (`PT13H30M00S`) as `excel_date` writes one: `13:30:00`, hours past 24 counted. `None` for what is no such text.
+fn iso_duration(s: &str) -> Option<String> {
+    let (sign, s) = s.strip_prefix('-').map_or(("", s), |rest| ("-", rest));
+    let mut rest = s.strip_prefix('P').filter(|r| !r.is_empty())?;
+    let (mut secs, mut in_time) = (0.0, false);
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('T').filter(|r| !r.is_empty()) {
+            (rest, in_time) = (r, true);
+            continue;
+        }
+        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let n: f64 = rest[..end].parse().ok()?;
+        secs += n * match (rest.as_bytes()[end], in_time) {
+            (b'D', false) => 86400.0,
+            (b'H', true) => 3600.0,
+            (b'M', true) => 60.0,
+            (b'S', true) => 1.0,
+            _ => return None,
+        };
+        rest = &rest[end + 1..];
+    }
+    let secs = secs.round() as i64;
+    Some(format!("{sign}{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60))
 }
 
 /// An Excel date or time as a cell: a date (with its time when it has one), a time of day alone or a duration as text.
@@ -397,8 +422,16 @@ fn quoted_cell(f: &str) -> Cell {
 
 /// The separator the first lines use most, evenly: the one with the highest count that is the same in the first lines.
 fn guess_separator(text: &str) -> char {
+    // (`1,5;2,5`: the commas are decimal ones when each stands between two digits and there are semicolons too)
+    let head: String = text.chars().take(64 * 1024).collect();
+    let b = head.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let decimals = head.contains(';') && head.match_indices(',').all(|(i, _)| i > 0 && digit(i - 1) && digit(i + 1));
     let mut best = (',', 0usize);
     for sep in [',', ';', '\t', '|'] {
+        if sep == ',' && decimals {
+            continue;
+        }
         let counts: Vec<usize> = split_csv(text.get(..text.len().min(64 * 1024)).unwrap_or(text), sep).into_iter().take(20).map(|r| r.len()).collect();
         let first = counts.first().copied().unwrap_or(1);
         // (a separator splits every line into the same number of fields)
@@ -663,6 +696,31 @@ pub fn convert_table_file(source: &Path, to: TableFormat, options: &TableOptions
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_time_in_an_ods_file_reads_as_a_time() {
+        use std::io::Write as _;
+        assert_eq!(iso_duration("PT13H30M00S").as_deref(), Some("13:30:00"));
+        assert_eq!(iso_duration("PT07H05M09.6S").as_deref(), Some("07:05:10"));
+        assert_eq!(iso_duration("P1DT2H").as_deref(), Some("26:00:00"));
+        assert_eq!(iso_duration("-PT90M").as_deref(), Some("-01:30:00"));
+        for s in ["", "P", "PT", "P1DT", "P2Y", "PT5", "13:30"] {
+            assert_eq!(iso_duration(s), None, "{s}");
+        }
+        let path = std::env::temp_dir().join(format!("rf-convert-odstime-{}.ods", std::process::id()));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        z.start_file("mimetype", o).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+        z.start_file("META-INF/manifest.xml", o).unwrap();
+        z.write_all(b"<m:manifest xmlns:m=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"/>").unwrap();
+        z.start_file("content.xml", o).unwrap();
+        z.write_all(br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell office:value-type="time" office:time-value="PT13H30M00S"><text:p>13:30</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#).unwrap();
+        z.finish().unwrap();
+        let book = read_table(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(book.unwrap()[0].rows, [[Cell::Text("13:30:00".into())]]);
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rf-table-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -694,6 +752,13 @@ mod tests {
         }
         assert_eq!(Cell::infer("2023-02-29", false), Cell::Text("2023-02-29".into()), "a day that does not exist");
         assert_eq!(Cell::infer("2024-05-01", false).text(), "2024-05-01");
+    }
+
+    #[test]
+    fn decimal_commas_do_not_make_a_semicolon_file_a_comma_file() {
+        assert_eq!(parse_csv(b"1,5;2,5\n3,5;-4,25\n", None).unwrap(), [[Cell::Number(1.5), Cell::Number(2.5)], [Cell::Number(3.5), Cell::Number(-4.25)]]);
+        assert_eq!(guess_separator("a,b\n1,x;y\n"), ',');
+        assert_eq!(guess_separator("1,2\n3,4\n"), ',');
     }
 
     #[test]

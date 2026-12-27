@@ -451,15 +451,42 @@ fn data_dir() -> Option<std::path::PathBuf> {
 /// stay in `data_dir`, which can be rebuilt. A config left there by an older version is moved over once.
 fn config_file() -> Option<std::path::PathBuf> {
     let file = crate::settings::app_dir()?.join("rclone").join("rclone.conf");
-    if !file.exists() {
-        if let Some(old) = data_dir().map(|d| d.join("rclone.conf")).filter(|o| o.exists()) {
-            let _ = std::fs::create_dir_all(file.parent()?);
-            if std::fs::rename(&old, &file).is_err() && std::fs::copy(&old, &file).is_ok() {
-                let _ = std::fs::remove_file(&old);
-            }
+    Some(match data_dir() {
+        Some(old) => moved_config(old.join("rclone.conf"), file),
+        None => file,
+    })
+}
+
+/// The accounts' file `new`, with the one at `old` moved there when there is none yet. While that fails the accounts stay where they
+/// are and `old` is used: they are never shown as gone because a disk was full.
+fn moved_config(old: std::path::PathBuf, new: std::path::PathBuf) -> std::path::PathBuf {
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    if size(&old) == 0 || size(&new) > 0 {
+        return new;
+    }
+    let moved = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(new.parent().unwrap_or(Path::new("")))?;
+        if std::fs::rename(&old, &new).is_ok() {
+            return Ok(());
+        }
+        // (another drive: whole beside its place first)
+        let part = new.with_extension("conf.moving");
+        let r = std::fs::copy(&old, &part).and_then(|_| std::fs::rename(&part, &new));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        r
+    })();
+    match moved {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&old);
+            new
+        }
+        Err(e) => {
+            log::warn!("hyperdrive: the accounts could not be moved to {}: {e}", new.display());
+            old
         }
     }
-    Some(file)
 }
 
 fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>), CloudError> {
@@ -599,6 +626,8 @@ enum Request<'a> {
     /// A new account, or the sign-in of one that is there (`Setup::again`).
     Create(&'a account::Setup),
     Continue(&'a account::Setup, &'a str, &'a str),
+    /// A password the way rclone keeps it in its file.
+    Obscure(&'a str),
     /// Takes an account out of rclone's list of them; what is in the cloud stays.
     Delete(&'a str),
     /// rclone keeps a connection it has made, with the sign-in it was made with: MEASURED with 1.76.1, an account that was changed
@@ -627,6 +656,7 @@ impl Request<'_> {
             Self::Providers => ("config/providers", json!({}), MAX_LIST),
             Self::Create(setup) => (if setup.is_again() { "config/update" } else { "config/create" }, setup.body(None), MAX_REPLY),
             Self::Continue(setup, state, result) => ("config/update", setup.body(Some((state, result))), MAX_REPLY),
+            Self::Obscure(clear) => ("core/obscure", json!({"clear": clear}), MAX_REPLY),
             Self::Delete(name) => ("config/delete", json!({"name": name}), MAX_REPLY),
             Self::Forget => ("fscache/clear", json!({}), MAX_REPLY),
             Self::StopOAuth => ("config/oauthstop", json!({}), MAX_REPLY),
@@ -670,7 +700,7 @@ impl RcClient {
         if let Err(e) = status(response.status().as_u16()) {
             // the interface says only that the folder could not be read (issue 6333: a OneDrive that signs in and does not open, and
             // nothing anywhere said why). Not for the account's setup: its answers, passwords among them, could stand in the error.
-            if e == CloudError::InvalidReply && !matches!(request, Request::Probe | Request::Create(_) | Request::Continue(..)) {
+            if e == CloudError::InvalidReply && !matches!(request, Request::Probe | Request::Create(_) | Request::Continue(..) | Request::Obscure(_)) {
                 let bytes = response.into_body().into_with_config().limit(MAX_REPLY).read_to_vec().unwrap_or_default();
                 if let Some(why) = said_why(&bytes) {
                     log::warn!("hyperdrive: {method}: {why}");
@@ -849,6 +879,25 @@ pub async fn list<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The accounts of an older version come along once, and never replace the ones that are there.
+    #[test]
+    fn the_accounts_file_moves_once_and_replaces_nothing() {
+        let base = std::env::temp_dir().join(format!("rf-hd-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (old, new) = (base.join("local").join("rclone.conf"), base.join("roaming").join("rclone").join("rclone.conf"));
+        assert_eq!(moved_config(old.clone(), new.clone()), new, "nothing to move");
+        assert!(!new.exists());
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "[old]").unwrap();
+        assert_eq!(moved_config(old.clone(), new.clone()), new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "[old]");
+        assert!(!old.exists());
+        std::fs::write(&old, "[older]").unwrap();
+        assert_eq!(moved_config(old.clone(), new.clone()), new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "[old]", "the accounts in use stay");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn list_addresses_one_level_of_a_known_account() {

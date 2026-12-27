@@ -441,6 +441,14 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
             return Ok(b);
         }
     }
+    // A .url shortcut's IconFile read directly instead of through IShellItemImageFactory: above 48 px (e.g. 60 px at 125%
+    // scaling, rounded up to icon_step 64) the shell's .url handler frames local .ico icons in a 1 px gray square (issue 6472).
+    if matches!(kind, Kind::Icon | Kind::Thumbnail)
+        && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("url"))
+        && let Some(b) = url_icon(path, size)
+    {
+        return Ok(b);
+    }
     // A picture type whose thumbnail provider is a DLL from outside Windows is decoded here first, so that DLL is not loaded into this
     // process for a picture we can read ourselves (issue 3004: a NAS manager's provider crashed the program while a big folder of
     // JPEGs was scrolled). A file our decoders cannot read still goes to the shell, as before.
@@ -878,28 +886,122 @@ pub fn folder_has_own_icon(attrs: u32) -> bool {
     attrs & (READONLY | SYSTEM) != 0
 }
 
+/// Maximum size of a `.url` shortcut file read when extracting its `IconFile` (guards against bogus huge `.url` files).
+const MAX_URL_ICON_FILE_BYTES: u64 = 64 * 1024;
+
+/// Parses `IconFile` and optional `IconIndex` (default 0) from the `[InternetShortcut]` section of a `.url` file (issue 6472).
+///
+/// Ignores comments (`;`, `#`) and other sections, strips surrounding quotes from `IconFile`, and returns `None` when
+/// `IconFile` is missing or empty.
+fn parse_url_icon(text: &str) -> Option<(String, i32)> {
+    let mut in_section = false;
+    let mut icon_file: Option<String> = None;
+    let mut icon_index: i32 = 0;
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line[1..line.len() - 1].trim().eq_ignore_ascii_case("InternetShortcut");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let key = k.trim();
+        let val = v.trim();
+        if key.eq_ignore_ascii_case("IconFile") {
+            let cleaned = val.trim_matches('"').trim();
+            if !cleaned.is_empty() {
+                icon_file = Some(cleaned.to_string());
+            }
+        } else if key.eq_ignore_ascii_case("IconIndex")
+            && let Ok(idx) = val.parse::<i32>()
+        {
+            icon_index = idx;
+        }
+    }
+    icon_file.map(|f| (f, icon_index))
+}
+
+/// Resolves a `.url` shortcut's `IconFile` path safely relative to `url_path` (issue 6472).
+///
+/// Expands environment variables only through the allowlisted `folder_custom::expand_env` list, rejects URL schemes and
+/// remote UNC/device paths on another computer via `folder_custom::icon_on_another_computer`, and resolves relative paths
+/// against `url_path.parent()`.
+fn resolve_url_icon_path(url_path: &Path, raw_icon_file: &str) -> Option<PathBuf> {
+    let trimmed = raw_icon_file.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
+        return None;
+    }
+    let expanded = crate::folder_custom::expand_env(trimmed);
+    let candidate = PathBuf::from(&expanded);
+    let resolved = if candidate.is_relative() {
+        url_path.parent()?.join(candidate)
+    } else {
+        candidate
+    };
+    if crate::folder_custom::icon_on_another_computer(&resolved, Some(url_path)) {
+        return None;
+    }
+    Some(resolved)
+}
+
+/// Loads a `.url` shortcut's local `IconFile` directly at `icon_step(size)` without shell framing (issue 6472).
+///
+/// Returns `None` if either the `.url` or its `IconFile` is an online-only cloud placeholder (so it is never hydrated),
+/// if the `.url` has no local `IconFile`, exceeds [`MAX_URL_ICON_FILE_BYTES`], points to another computer, or fails to
+/// decode, so callers fall back cleanly to `shell_image`.
+fn url_icon(path: &Path, size: u32) -> Option<Bgra> {
+    if is_online_only_path(path) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_URL_ICON_FILE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let text = crate::localized::decode_with_codepage(&bytes, crate::encoding::legacy_ansi_codepage());
+    let (raw_file, index) = parse_url_icon(&text)?;
+    let icon_path = resolve_url_icon_path(path, &raw_file)?;
+    if is_online_only_path(&icon_path) {
+        return None;
+    }
+    crate::dock::iconload::extract_icon_file(&icon_path, index, icon_step(size))
+}
+
 /// Extensions whose icon differs per file. They must not be cached by extension. CorelDRAW gives each CDR file a picture of its own design as its icon (issue 1966). Cached by extension the first design stood for every CDR file.
 /// A type that says so in the registry is one too (issue 2692: Cimatron `.elt` files each carry an icon of their own, and the first
 /// one stood for all of them).
 pub fn has_unique_icon(ext: &str) -> bool {
-    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
+    // One blank shell icon must not stand for every installer of that type (issue 6436).
+    matches!(ext, "exe" | "msi" | "appinstaller" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
 }
 
 /// Whether a type's registered `DefaultIcon` is `%1` (the file itself holds its icon, as an .exe does), or a program registered an
-/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until the program ends. A
-/// type with neither keeps one shared icon for all its files, as before.
+/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until a default app
+/// changes ([`forget_icon_registrations`]). A type with neither keeps one shared icon for all its files, as before.
 fn registered_per_file_icon(ext: &str) -> bool {
-    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
     if ext.is_empty() || ext.len() > 32 || !ext.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+' | '~')) {
         return false;
     }
-    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(ext) {
+    if let Some(&known) = PER_FILE_ICON.lock().get_or_insert_with(Default::default).get(ext) {
         return known;
     }
     // (asked outside the lock, as `has_provider` does)
     let found = icon_registration(ext);
-    KNOWN.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
+    PER_FILE_ICON.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
     found
+}
+
+/// [`registered_per_file_icon`]'s answers.
+static PER_FILE_ICON: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+
+/// A default app changed: whether a type's files have icons of their own is read again (the new app may give them one).
+pub fn forget_icon_registrations() {
+    *PER_FILE_ICON.lock() = None;
 }
 
 /// Whether the text of a `DefaultIcon` value says that the icon is in the file itself: `%1`, with or without quotes or an icon index.
@@ -1025,6 +1127,10 @@ impl PictureRefresh {
 
 static REFRESHED: Mutex<Option<std::collections::HashMap<String, Arc<PictureRefresh>>>> = Mutex::new(None);
 static REFRESH_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// How many folders [`REFRESHED`] remembers. Past that it starts anew and every folder counts as refreshed at that moment
+/// ([`REFRESH_FLOOR`]): a picture made before it is made once more, and none that is out of date is shown.
+const REFRESHED_LIMIT: usize = 4096;
+static REFRESH_FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 thread_local! {
     // Scrolling a folder reuses one snapshot without taking a lock or allocating per tile.
     static REFRESH_GEN_CACHE: RefCell<(u64, PathBuf, Option<Arc<PictureRefresh>>)> = const { RefCell::new((0, PathBuf::new(), None)) };
@@ -1044,7 +1150,14 @@ pub fn refresh_pictures_of(dir: &Path) {
 /// Bound the exceptions per folder by falling back to one folder refresh after a large batch.
 pub fn refresh_named_pictures(dir: &Path, names: &[Arc<str>]) {
     let mut map = REFRESHED.lock();
-    let entry = map.get_or_insert_with(Default::default).entry(refresh_path_key(dir)).or_default();
+    let map = map.get_or_insert_with(Default::default);
+    let key = refresh_path_key(dir);
+    if map.len() >= REFRESHED_LIMIT && !map.contains_key(&key) {
+        map.clear();
+        REFRESH_FLOOR.store((REFRESH_EPOCH.fetch_add(1, Ordering::Release).wrapping_add(1) as u32).max(1), Ordering::Release);
+    }
+    let folder = REFRESH_FLOOR.load(Ordering::Acquire);
+    let entry = map.entry(key).or_insert_with(|| Arc::new(PictureRefresh { folder, ..Default::default() }));
     let generation = (REFRESH_EPOCH.fetch_add(1, Ordering::Release).wrapping_add(1) as u32).max(1);
     if names.is_empty() || entry.files.len() + names.len() > 1024 {
         *entry = Arc::new(PictureRefresh { folder: generation, ..Default::default() });
@@ -1063,7 +1176,7 @@ pub fn picture_generation(dir: &Path, name: &str) -> u32 {
     if epoch == 0 { return 0; }
     if let Ok(Some(cached)) = REFRESH_GEN_CACHE.try_with(|cell| {
         let c = cell.borrow();
-        (c.0 == epoch && c.1.as_path() == dir).then(|| c.2.as_ref().map_or(0, |s| s.generation(name)))
+        (c.0 == epoch && c.1.as_path() == dir).then(|| c.2.as_ref().map_or_else(|| REFRESH_FLOOR.load(Ordering::Acquire), |s| s.generation(name)))
     }) {
         return cached;
     }
@@ -1072,7 +1185,7 @@ pub fn picture_generation(dir: &Path, name: &str) -> u32 {
         let snap = REFRESH_EPOCH.load(Ordering::Acquire);
         (map.as_ref().and_then(|m| m.get(&refresh_path_key(dir)).cloned()), snap)
     };
-    let generation = state.as_ref().map_or(0, |s| s.generation(name));
+    let generation = state.as_ref().map_or_else(|| REFRESH_FLOOR.load(Ordering::Acquire), |s| s.generation(name));
     let _ = REFRESH_GEN_CACHE.try_with(|cell| {
         let mut c = cell.borrow_mut();
         c.0 = snap_epoch;
@@ -1123,7 +1236,9 @@ pub fn has_own_picture(name: &str) -> bool {
 }
 
 // Pictures kept under 4 and 5 had the colours of straight-alpha icons divided by their alpha a second time.
-const KEPT_ICON: u8 = 6;
+// Pictures kept under 6 could be .url shortcut icons framed in a 1 px gray square by the shell above 48 px (issue 6472).
+// (7 was the previous KEPT_FOLDER; 8 is KEPT_VIDEO; 9 is KEPT_FOLDER.)
+const KEPT_ICON: u8 = 10;
 // Folders kept under 7 could be the plain folder, where the shell had kept their preview without alpha (issue 4116).
 const KEPT_FOLDER: u8 = 9;
 // Videos kept under 1 that start black had Windows' choice: the player's icon, or the same intro on every episode (issue 5878).
@@ -1600,6 +1715,12 @@ mod tests {
         assert_eq!(super::next_index(&timed, |x| x.0, |x| x.1), Some(2));
         assert_eq!(super::next_index(&timed[..2], |x| x.0, |x| x.1), Some(0), "an older frame still serves");
         assert_eq!(super::next_index(&timed[1..2], |x| x.0, |x| x.1), None, "nothing quick is waiting");
+    }
+
+    #[test]
+    fn installer_icons_are_looked_up_per_file() {
+        assert!(super::has_unique_icon("msi"));
+        assert!(super::has_unique_icon("appinstaller"));
     }
 
     #[test]
@@ -2244,5 +2365,136 @@ mod tests {
         busy.fetch_sub(1, Ordering::SeqCst);
         assert_eq!(take(&mut stack), Some(3), "one of the phone's was made: the next one is taken");
         assert_eq!(busy.load(Ordering::SeqCst), DEVICE_AT_ONCE);
+    }
+
+    #[test]
+    fn url_icon_parses_internet_shortcut_section() {
+        let steam = "\u{feff}[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,0\r\n[InternetShortcut]\r\n; comment\r\n# another\r\nIconIndex=0\r\nURL=steam://rungameid/1948280\r\nIconFile=C:\\Program Files (x86)\\Steam\\steam\\games\\stacklands.ico\r\n[Other]\r\nIconFile=C:\\wrong.ico\r\n";
+        assert_eq!(
+            parse_url_icon(steam),
+            Some((r"C:\Program Files (x86)\Steam\steam\games\stacklands.ico".to_string(), 0))
+        );
+        // quoted path, negative resource index, case-insensitive section/keys
+        let quoted = "[internetshortcut]\niconfile = \"C:\\Icons\\my game.dll\"\niconindex = -101\n";
+        assert_eq!(parse_url_icon(quoted), Some((r"C:\Icons\my game.dll".to_string(), -101)));
+        // missing or empty IconFile returns None
+        assert_eq!(parse_url_icon("[InternetShortcut]\nURL=https://example.com\n"), None);
+        assert_eq!(parse_url_icon("[InternetShortcut]\nIconFile=\"\"\n"), None);
+        assert_eq!(parse_url_icon("[OtherSection]\nIconFile=C:\\a.ico\n"), None);
+    }
+
+    #[test]
+    fn url_icon_resolves_local_and_rejects_remote_paths() {
+        let local_url = Path::new(r"C:\Users\alice\Desktop\Stacklands.url");
+        // relative path resolves next to the .url file
+        assert_eq!(
+            resolve_url_icon_path(local_url, r"icons\game.ico"),
+            Some(PathBuf::from(r"C:\Users\alice\Desktop\icons\game.ico"))
+        );
+        // allowlisted env var expands; unknown env var stays literal (security rule)
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        assert_eq!(
+            resolve_url_icon_path(local_url, r"%SystemRoot%\System32\shell32.dll"),
+            Some(PathBuf::from(format!(r"{sysroot}\System32\shell32.dll")))
+        );
+        let unexpanded = resolve_url_icon_path(local_url, r"%RF_NOT_ALLOWLISTED_SECRET%\icon.ico").unwrap();
+        assert!(unexpanded.to_string_lossy().contains("%RF_NOT_ALLOWLISTED_SECRET%"));
+        // remote UNC and URL schemes are rejected for local .url files
+        assert_eq!(resolve_url_icon_path(local_url, r"\\evil\share\icon.ico"), None);
+        assert_eq!(resolve_url_icon_path(local_url, "https://example.com/favicon.ico"), None);
+        // same-share UNC is permitted
+        let unc_url = Path::new(r"\\nas\games\Stacklands.url");
+        assert_eq!(
+            resolve_url_icon_path(unc_url, r"\\nas\games\stacklands.ico"),
+            Some(PathBuf::from(r"\\nas\games\stacklands.ico"))
+        );
+        assert_eq!(resolve_url_icon_path(unc_url, r"\\other\share\stacklands.ico"), None);
+    }
+
+    #[test]
+    fn url_icon_decodes_local_ico_without_gray_border_at_60px() {
+        let base = std::env::temp_dir().join(format!(
+            "rf-url-icon-6472-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        // Build a synthetic 256x256 PNG-in-ICO: opaque colored square in the center, fully transparent outer margin & corners.
+        let mut rgba = image::RgbaImage::from_pixel(256, 256, image::Rgba([0, 0, 0, 0]));
+        for y in 48..208 {
+            for x in 48..208 {
+                rgba.put_pixel(x, y, image::Rgba([40, 180, 90, 255]));
+            }
+        }
+        let mut png_bytes = Vec::new();
+        rgba.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+        let mut ico = Vec::with_capacity(22 + png_bytes.len());
+        ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+        ico.extend_from_slice(&[0, 0, 0, 0]);
+        ico.extend_from_slice(&1u16.to_le_bytes());
+        ico.extend_from_slice(&32u16.to_le_bytes());
+        ico.extend_from_slice(&(png_bytes.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&22u32.to_le_bytes());
+        ico.extend_from_slice(&png_bytes);
+        let ico_path = base.join("stacklands.ico");
+        std::fs::write(&ico_path, &ico).unwrap();
+
+        let url_path = base.join("Stacklands.url");
+        let url_body = format!(
+            "[InternetShortcut]\r\nURL=steam://rungameid/1948280\r\nIconIndex=0\r\nIconFile={}\r\n",
+            ico_path.display()
+        );
+        std::fs::write(&url_path, url_body.as_bytes()).unwrap();
+
+        // 125% scaling + Medium (48) desktop icon = 60 physical px (icon_step 64 > 48).
+        // get_image returns the full borderless frame (preserving high-DPI sharpness when fit == None), and
+        // fit_to(..., 60) matches make_or_read's single-pass scaling to the desktop's 60 px slot.
+        let raw = get_image(&url_path, 60, Kind::Icon).expect("local .url icon should load");
+        assert_eq!((raw.width, raw.height), (256, 256));
+        let img = fit_to(raw, 60);
+        assert_eq!((img.width, img.height), (60, 60));
+        let alpha_at = |x: u32, y: u32| img.data[((y * img.width + x) * 4 + 3) as usize];
+        // Center is opaque green (BGRA)
+        let center_o = ((30 * img.width + 30) * 4) as usize;
+        assert_eq!(img.data[center_o + 3], 255);
+        assert!(img.data[center_o + 1] > 150, "expected green center pixel, got {:?}", &img.data[center_o..center_o + 4]);
+        // Entire 1 px outer perimeter and all 4 corners remain fully transparent (no gray shell border)
+        for i in 0..60 {
+            assert_eq!(alpha_at(i, 0), 0, "top border pixel ({i}, 0) must stay transparent");
+            assert_eq!(alpha_at(i, 59), 0, "bottom border pixel ({i}, 59) must stay transparent");
+            assert_eq!(alpha_at(0, i), 0, "left border pixel (0, {i}) must stay transparent");
+            assert_eq!(alpha_at(59, i), 0, "right border pixel (59, {i}) must stay transparent");
+        }
+
+        // Online-only .url or .ico placeholders must be skipped without reading/hydrating them.
+        {
+            use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
+            let set_attr = |p: &Path, attr| {
+                let w = wide(p);
+                unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), attr) }.unwrap();
+            };
+            set_attr(&ico_path, FILE_ATTRIBUTE_OFFLINE);
+            assert!(url_icon(&url_path, 60).is_none(), "online-only .ico must not be read");
+            set_attr(&ico_path, FILE_ATTRIBUTE_NORMAL);
+            assert!(url_icon(&url_path, 60).is_some());
+
+            set_attr(&url_path, FILE_ATTRIBUTE_OFFLINE);
+            assert!(url_icon(&url_path, 60).is_none(), "online-only .url must not be read");
+            set_attr(&url_path, FILE_ATTRIBUTE_NORMAL);
+        }
+
+        // A .url without IconFile returns None from url_icon so callers fall back cleanly to the shell.
+        let plain_url = base.join("Plain.url");
+        std::fs::write(&plain_url, b"[InternetShortcut]\r\nURL=https://example.com\r\n").unwrap();
+        assert!(url_icon(&plain_url, 60).is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn kept_icon_cache_kind_is_distinct_from_other_kinds() {
+        assert!(!matches!(KEPT_ICON, 1 | 2 | 6 | 7));
+        assert_ne!(KEPT_ICON, KEPT_VIDEO);
+        assert_ne!(KEPT_ICON, KEPT_FOLDER);
     }
 }

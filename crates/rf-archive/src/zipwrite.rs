@@ -823,7 +823,7 @@ mod tests {
             }
         }
 
-        let opts = |p: &str| crate::Options { password: Some(p.into()), ..Default::default() };
+        let opts = |p: &str| crate::Options { password: Some(p.to_owned().into()), ..Default::default() };
         let e = crate::check_password(&arch, &opts("gizli şifre")).unwrap_err();
         assert_eq!(e.downcast_ref::<crate::PasswordError>(), Some(&crate::PasswordError::Wrong));
         let out = b.join("out");
@@ -892,7 +892,7 @@ mod tests {
                 assert_eq!(got, fs::read(&item.path).unwrap(), "{}", item.name);
             }
         }
-        let opts = crate::Options { password: Some(PW.into()), only: vec!["kaynak/sonra".into()], ..Default::default() };
+        let opts = crate::Options { password: Some(PW.to_owned().into()), only: vec!["kaynak/sonra".into()], ..Default::default() };
         let out = b.join("out");
         let st = crate::extract_with(&arch, &out, &opts, &mut |_| {}, &|| false).unwrap();
         assert_eq!(st.files, 20);

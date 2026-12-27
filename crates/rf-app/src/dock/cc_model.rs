@@ -1022,6 +1022,11 @@ pub fn battery_icon(s: &BatterySnapshot) -> L {
     if s.charging {
         return L::BatteryCharging;
     }
+    // plugged in, and Windows says it is not filling: full, or held at a charge limit (issue 6490: the same picture as on battery, so
+    // nothing changed when the charger went in)
+    if s.on_ac {
+        return L::BatteryPlugged;
+    }
     match s.percent {
         None => L::Battery,
         Some(0..=10) => L::BatteryWarning,
@@ -1049,7 +1054,7 @@ pub struct BatteryBlock {
     pub fill: f32,
     /// The number in it ("85"), without the percent sign as on the phone; empty when Windows does not know the level.
     pub number: String,
-    /// A bolt while it charges, an exclamation mark (`L::TriangleAlert`, drawn as a bare "!") when it is all but empty, a leaf with
+    /// A bolt while it charges, a plug while it is plugged in and not filling, an exclamation mark (`L::TriangleAlert`, drawn as a bare "!") when it is all but empty, a leaf with
     /// battery saver.
     pub glyph: Option<L>,
     /// The fill's colour: the text's, green while it charges, orange and red as it runs low.
@@ -1066,6 +1071,8 @@ pub fn battery_block(s: &BatterySnapshot) -> BatteryBlock {
         // Windows turns on by itself at 20 % and so would always be there by then.)
         glyph: if s.charging {
             Some(L::Zap)
+        } else if s.on_ac {
+            Some(L::Plug)
         } else if tone == BatteryTone::Critical {
             Some(L::TriangleAlert)
         } else {
@@ -1834,7 +1841,7 @@ mod tests {
     #[test]
     fn the_battery_block_fills_to_the_level_and_says_the_state_before_the_number() {
         let full = battery_block(&bat(Some(80), false, true, false));
-        assert_eq!(full, BatteryBlock { fill: 0.8, number: "80".into(), glyph: None, tone: BatteryTone::Plain });
+        assert_eq!(full, BatteryBlock { fill: 0.8, number: "80".into(), glyph: Some(L::Plug), tone: BatteryTone::Plain });
         let charging = battery_block(&bat(Some(45), true, true, false));
         assert_eq!((charging.glyph, charging.tone), (Some(L::Zap), BatteryTone::Charging));
         let low = battery_block(&bat(Some(12), false, false, false));
@@ -1910,6 +1917,9 @@ mod tests {
         assert_eq!(battery_icon(&bat(Some(50), false, false, false)), L::BatteryMedium);
         assert_eq!(battery_icon(&bat(Some(95), false, false, false)), L::BatteryFull);
         assert_eq!(battery_icon(&bat(Some(5), true, true, false)), L::BatteryCharging, "charging wins over low");
+        for percent in [5, 80, 100] {
+            assert_eq!(battery_icon(&bat(Some(percent), false, true, false)), L::BatteryPlugged, "in, and not filling: its own picture (issue 6490)");
+        }
         assert_eq!(battery_icon(&bat(None, false, false, false)), L::Battery);
     }
 

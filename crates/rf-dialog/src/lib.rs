@@ -26,7 +26,7 @@ pub(crate) fn log(line: &str) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10) {
         let _ = std::fs::remove_file(&path);
     }
-    let _ = std::fs::create_dir_all(&dir);
+    // (no folder is made: after an uninstall this DLL may still be asked, and must not bring rustyfiles' folder back)
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let app = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
@@ -887,7 +887,8 @@ mod com {
         }
     }
 
-    /// One of the app's own controls for the log: the call and the text on it.
+    /// One of the app's own controls for the log: the call and the text on it (never what an edit box or a line of text holds: that
+    /// can be the user's own).
     fn control(call: &str, label: &PCWSTR) -> String {
         // SAFETY: the app's own NUL-terminated text, valid for the call it passed it with
         let label = if label.is_null() { String::new() } else { unsafe { label.to_string() }.unwrap_or_default() };
@@ -930,13 +931,13 @@ mod com {
             custom!(self, Some(control("AddCheckButton", label)), |c: IFileDialogCustomize| c.AddCheckButton(id, *label, checked.as_bool()))
         }
         fn AddEditBox(&self, id: u32, text: &PCWSTR) -> Result<()> {
-            custom!(self, Some(control("AddEditBox", text)), |c: IFileDialogCustomize| c.AddEditBox(id, *text))
+            custom!(self, Some("AddEditBox".into()), |c: IFileDialogCustomize| c.AddEditBox(id, *text))
         }
         fn AddSeparator(&self, id: u32) -> Result<()> {
             custom!(self, Some("AddSeparator".into()), |c: IFileDialogCustomize| c.AddSeparator(id))
         }
         fn AddText(&self, id: u32, text: &PCWSTR) -> Result<()> {
-            custom!(self, Some(control("AddText", text)), |c: IFileDialogCustomize| c.AddText(id, *text))
+            custom!(self, Some("AddText".into()), |c: IFileDialogCustomize| c.AddText(id, *text))
         }
         fn SetControlLabel(&self, id: u32, label: &PCWSTR) -> Result<()> {
             custom!(self, None, |c: IFileDialogCustomize| c.SetControlLabel(id, *label))

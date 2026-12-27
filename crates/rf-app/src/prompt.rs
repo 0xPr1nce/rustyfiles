@@ -181,6 +181,11 @@ pub fn show_form(title: impl Into<SharedString>, message: Option<String>, body: 
     show_inner(title, message, None, false, false, Vec::new(), Vec::new(), buttons, None, None, Some(body), None, window, cx)
 }
 
+/// Whether a dialog is up. Showing another one would put it away, unanswered.
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.0.is_some())
+}
+
 /// A plain notice with one button.
 pub fn notice(title: impl Into<SharedString>, message: String, window: &mut Window, cx: &mut App) {
     show(title, Some(message), None, vec![Button::new(crate::t!("Tamam"), Kind::Primary, |_, _, _| Ok(()))], window, cx)

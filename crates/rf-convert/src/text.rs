@@ -138,7 +138,10 @@ pub fn convert_text(text: &str, from: TextFormat, to: TextFormat, title: &str) -
             page(title, &body)
         }
         (TextFormat::Md, TextFormat::Txt) => {
-            let tree = markdown::to_mdast(&text, &markdown::ParseOptions::gfm()).map_err(|m| anyhow::anyhow!("{m}"))?;
+            let mut tree = markdown::to_mdast(&text, &markdown::ParseOptions::gfm()).map_err(|m| anyhow::anyhow!("{m}"))?;
+            let mut addresses = std::collections::HashMap::new();
+            link_addresses(&tree, &mut addresses);
+            resolve_links(&mut tree, &addresses);
             let mut out = String::new();
             md_plain(&tree, &mut out, 0);
             tidy_lines(&out)
@@ -168,7 +171,7 @@ fn plain_to_markdown(text: &str) -> String {
     for (i, line) in lines.iter().enumerate() {
         let mut esc = String::with_capacity(line.len());
         for c in line.chars() {
-            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~') {
+            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '&') {
                 esc.push('\\');
             }
             esc.push(c);
@@ -184,8 +187,15 @@ fn plain_to_markdown(text: &str) -> String {
         } else {
             rest.to_string()
         };
-        // (four spaces of indent would make a code block: Markdown's non-breaking spaces keep the indent as it was)
-        let pad = if lead >= 4 { pad.replace(' ', "&#32;") } else { pad.to_string() };
+        // (four columns of indent, or a tab, would make a code block: written as references they keep the indent as it was; a line of
+        // spaces alone stays an empty line, which is what parts two paragraphs)
+        let pad = if rest.is_empty() {
+            String::new()
+        } else if lead >= 4 || pad.contains('\t') {
+            pad.replace(' ', "&#32;").replace('\t', "&#9;")
+        } else {
+            pad.to_string()
+        };
         out.push_str(&pad);
         out.push_str(&rest);
         let next_blank = lines.get(i + 1).is_none_or(|l| l.trim().is_empty());
@@ -233,6 +243,29 @@ pub(crate) fn page(title: &str, body: &str) -> String {
         escape_html(title),
         body
     )
+}
+
+/// The addresses a Markdown file gives apart from its links (`[1]: https://…`), by their label; the first of a label counts.
+fn link_addresses(node: &markdown::mdast::Node, out: &mut std::collections::HashMap<String, String>) {
+    if let markdown::mdast::Node::Definition(d) = node {
+        out.entry(d.identifier.clone()).or_insert_with(|| d.url.clone());
+    }
+    for c in node.children().into_iter().flatten() {
+        link_addresses(c, out);
+    }
+}
+
+/// Links by label (`[the docs][1]`) made links with their address, so that they are written like the others.
+fn resolve_links(node: &mut markdown::mdast::Node, addresses: &std::collections::HashMap<String, String>) {
+    use markdown::mdast::{Link, Node};
+    if let Node::LinkReference(l) = node {
+        if let Some(url) = addresses.get(&l.identifier) {
+            *node = Node::Link(Link { children: std::mem::take(&mut l.children), position: l.position.take(), url: url.clone(), title: None });
+        }
+    }
+    for c in node.children_mut().into_iter().flatten() {
+        resolve_links(c, addresses);
+    }
 }
 
 /// The words of a Markdown tree as plain text: block things on lines of their own, list items with a dash or their number, a link's
@@ -370,6 +403,26 @@ fn tidy_lines(s: &str) -> String {
     out
 }
 
+/// Where the tag `s` begins with ends: its first `>` that is not inside a quoted value (`<a title="a > b">`). A quote opens a value
+/// only after a `=`; one that is never closed is not looked at.
+fn tag_end(s: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut before = ' ';
+    for (i, c) in s.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => continue,
+            None if c == '>' => return Some(i),
+            None if matches!(c, '"' | '\'') && before == '=' => quote = Some(c),
+            None => {}
+        }
+        if !c.is_whitespace() {
+            before = c;
+        }
+    }
+    s.find('>')
+}
+
 /// The words of an HTML page as plain text: what is in `<script>`, `<style>`, `<head>` and comments is left out, block elements
 /// (paragraphs, headings, list items, table rows, `<br>`) end their line, table cells are apart by a tab, the usual character
 /// references are read. Spaces and line ends inside the text count as one space, except inside `<pre>`.
@@ -379,6 +432,7 @@ fn html_to_plain(html: &str) -> String {
         "header", "footer", "nav", "aside", "main", "figure", "figcaption", "dl", "dt", "dd", "address", "form", "fieldset", "details", "summary",
     ];
     const SKIP: &[&str] = &["script", "style", "head", "noscript", "template", "svg", "title"];
+    const HEAD: &[&str] = &["title", "meta", "link", "base", "style", "script", "noscript", "template"];
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
     let mut pre = 0usize;
@@ -396,7 +450,8 @@ fn html_to_plain(html: &str) -> String {
             }
             out.push_str(word);
         }
-        if text.ends_with(char::is_whitespace) && !text.trim().is_empty() {
+        // (a space alone between two tags parts their words as well: `<b>one</b> <i>two</i>`)
+        if text.ends_with(char::is_whitespace) && !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
             out.push(' ');
         }
     };
@@ -415,16 +470,34 @@ fn html_to_plain(html: &str) -> String {
             rest = after.find("-->").map_or("", |e| &after[e + 3..]);
             continue;
         }
-        let Some(gt) = rest.find('>') else { break };
+        // (a "<" that no name follows is a sign of the text: "1 < 2")
+        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            if skip.is_none() {
+                push_text(&mut out, "<", pre > 0);
+            }
+            rest = &rest[1..];
+            continue;
+        }
+        let Some(gt) = tag_end(rest) else { break };
         let tag = &rest[1..gt];
         rest = &rest[gt + 1..];
         let closing = tag.starts_with('/');
         let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        // (what a script or a style holds is no HTML: the "<" of "i<n" is no tag, and only its own end tag ends it)
+        if !closing && !tag.ends_with('/') && matches!(name.as_str(), "script" | "style") {
+            let end = format!("</{name}");
+            rest = rest.as_bytes().windows(end.len()).position(|w| w.eq_ignore_ascii_case(end.as_bytes())).map_or("", |at| &rest[at..]);
+            continue;
+        }
         if let Some(s) = &skip {
-            if closing && name == *s {
+            // (a page may leave "</head>" out: the first tag that has no place in a head ends it)
+            let past_head = s == "head" && !closing && !name.is_empty() && !HEAD.contains(&name.as_str());
+            if past_head || (closing && name == *s) {
                 skip = None;
             }
-            continue;
+            if !past_head {
+                continue;
+            }
         }
         if !closing && SKIP.contains(&name.as_str()) && !tag.ends_with('/') {
             skip = Some(name);
@@ -446,11 +519,16 @@ fn html_to_plain(html: &str) -> String {
             out.push_str("- ");
             continue;
         }
+        // (a list item's first paragraph stands beside its dash, not under it)
+        if !closing && (out == "- " || out.ends_with("\n- ")) {
+            continue;
+        }
         if BLOCKS.contains(&name.as_str()) {
             while out.ends_with([' ', '\t']) {
                 out.pop();
             }
-            if !out.is_empty() && !out.ends_with('\n') {
+            // (a second <br> in a row is the empty line it shows)
+            if !out.is_empty() && (name == "br" || !out.ends_with('\n')) {
                 out.push('\n');
             }
             // (a paragraph, heading or table ends with an empty line after it)
@@ -462,8 +540,20 @@ fn html_to_plain(html: &str) -> String {
     tidy_lines(&out)
 }
 
-/// The character references of HTML that pages use: the five of XML, `&nbsp;` and a few typographic ones by name, and every one by
-/// number. An unknown one stays as written.
+/// The names HTML gives the characters U+00A0 to U+00FF, in their order (`&uuml;`, `&ccedil;`, `&eacute;`, `&deg;`).
+const LATIN1_NAMES: [&str; 96] = [
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf", "laquo", "not", "shy", "reg",
+    "macr", "deg", "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14",
+    "frac12", "frac34", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil", "Egrave", "Eacute",
+    "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml", "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times",
+    "Oslash", "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig", "agrave", "aacute", "acirc", "atilde", "auml",
+    "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "igrave", "iacute", "icirc", "iuml", "eth", "ntilde",
+    "ograve", "oacute", "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute", "thorn",
+    "yuml",
+];
+
+/// The character references of HTML that pages use: the five of XML, the letters and signs of Latin-1, the other Turkish letters and a
+/// few typographic ones by name, and every one by number. An unknown one stays as written.
 pub(crate) fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -486,22 +576,29 @@ pub(crate) fn decode_entities(s: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
             "mdash" => Some('—'),
             "ndash" => Some('–'),
             "hellip" => Some('…'),
-            "laquo" => Some('«'),
-            "raquo" => Some('»'),
             "ldquo" => Some('“'),
             "rdquo" => Some('”'),
             "lsquo" => Some('‘'),
             "rsquo" => Some('’'),
-            "copy" => Some('©'),
-            "reg" => Some('®'),
+            "sbquo" => Some('‚'),
+            "bdquo" => Some('„'),
+            "lsaquo" => Some('‹'),
+            "rsaquo" => Some('›'),
+            "bull" => Some('•'),
+            "trade" => Some('™'),
             "euro" => Some('€'),
+            "Gbreve" => Some('Ğ'),
+            "gbreve" => Some('ğ'),
+            "Idot" => Some('İ'),
+            "imath" | "inodot" => Some('ı'),
+            "Scedil" => Some('Ş'),
+            "scedil" => Some('ş'),
             n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32),
             n if n.starts_with('#') => n[1..].parse::<u32>().ok().and_then(char::from_u32),
-            _ => None,
+            n => LATIN1_NAMES.iter().zip('\u{a0}'..).find(|(known, _)| **known == n).map(|(_, c)| c),
         };
         if name == "shy" {
             // (a soft hyphen: only a place where a word may break)
@@ -528,6 +625,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn letters_written_by_name_are_read() {
+        assert_eq!(decode_entities("f&uuml;r &Ccedil;ay &eacute;t&eacute; stra&szlig;e &yuml;"), "für Çay été straße ÿ");
+        assert_eq!(decode_entities("&Idot;&scedil;&inodot;&gbreve; 5&deg; 2&times;3 &frac12; &sect;"), "İşığ 5° 2×3 ½ §");
+        assert_eq!(decode_entities("&copy;&nbsp;&laquo;a&raquo; &uuml &nothing; &Uuml;"), "©\u{a0}«a» &uuml &nothing; Ü");
+    }
+
+    #[test]
     fn a_selection_gets_the_targets_every_file_has() {
         assert_eq!(text_targets(["txt"]), [TextFormat::Md, TextFormat::Html]);
         assert_eq!(text_targets(["md", "markdown"]), [TextFormat::Html, TextFormat::Txt]);
@@ -535,6 +639,13 @@ mod tests {
         assert_eq!(text_targets(["htm"]), [TextFormat::Txt]);
         assert!(text_targets(["txt", "png"]).is_empty());
         assert!(text_targets([]).is_empty());
+    }
+
+    #[test]
+    fn a_link_by_label_keeps_its_address() {
+        let md = "See [the *docs*][1], [Home] and [none].\n\n> [quoted][1]\n\n[1]: https://a.com\n[home]: https://b.com \"title\"\n[1]: https://second.com\n";
+        let txt = convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
+        assert_eq!(txt, "See the docs (https://a.com), Home (https://b.com) and [none].\n\nquoted (https://a.com)\n");
     }
 
     #[test]
@@ -546,10 +657,25 @@ mod tests {
     }
 
     #[test]
+    fn two_line_breaks_in_a_page_leave_an_empty_line() {
+        assert_eq!(html_to_plain("a<br>b<br><br>c<br>\n<br/>d<br></p>e"), "a\nb\n\nc\n\nd\n\ne\n");
+        assert_eq!(html_to_plain("<br><br>a<br><br><br>b"), "a\n\nb\n");
+    }
+
+    #[test]
     fn a_turkish_ansi_text_file_keeps_its_letters() {
         // "Şirket ığüşöç €5" as Notepad saved it before UTF-8 became its default
         let ansi = [0xDE, b'i', b'r', b'k', b'e', b't', b' ', 0xFD, 0xF0, 0xFC, 0xFE, 0xF6, 0xE7, b' ', 0x80, b'5'];
         assert_eq!(decode_text(&ansi), "Şirket ığüşöç €5");
+    }
+
+    #[test]
+    fn tabs_and_lines_of_spaces_keep_their_meaning_in_markdown() {
+        let text = "a\n\tb\n\n\tnot code\n  \tnor this\n      \nlast\n";
+        let md = convert_text(text, TextFormat::Txt, TextFormat::Md, "t").unwrap();
+        assert_eq!(convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap(), "a\n\tb\n\n\tnot code\n  \tnor this\n\nlast\n", "{md}");
+        let html = convert_text(&md, TextFormat::Md, TextFormat::Html, "t").unwrap();
+        assert!(!html.contains("<pre>") && html.matches("<p>").count() == 3, "{html}");
     }
 
     #[test]
@@ -563,6 +689,13 @@ mod tests {
     }
 
     #[test]
+    fn a_character_reference_in_plain_text_stays_as_written() {
+        let text = "AT&amp;T, &copy; and a & b\n";
+        let md = convert_text(text, TextFormat::Txt, TextFormat::Md, "t").unwrap();
+        assert_eq!(convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap(), text, "{md}");
+    }
+
+    #[test]
     fn plain_text_as_markdown_reads_back_the_same() {
         let text = "# not a heading\n- not a list\n1. not numbered\nsome *stars* and _under_ [box] <tag>\nnext line\n\nnew paragraph\n    indented";
         let md = convert_text(text, TextFormat::Txt, TextFormat::Md, "t").unwrap();
@@ -570,6 +703,12 @@ mod tests {
         let back = convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap();
         let want = "# not a heading\n- not a list\n1. not numbered\nsome *stars* and _under_ [box] <tag>\nnext line\n\nnew paragraph\n    indented\n";
         assert_eq!(back, want, "{md}");
+    }
+
+    #[test]
+    fn a_space_between_two_tags_keeps_their_words_apart() {
+        assert_eq!(html_to_plain("<p><b>one</b> <i>two</i>\n<a>three</a><b>four</b></p>\n<p> five</p>"), "one two threefour\n\nfive\n");
+        assert_eq!(html_to_plain("<tr> <td><b>1</b> </td> <td>2</td> </tr>\n<tr><td>3</td></tr>"), "1 \t2\n3\n");
     }
 
     #[test]
@@ -588,9 +727,23 @@ mod tests {
     }
 
     #[test]
+    fn a_list_items_paragraph_stays_beside_its_dash() {
+        assert_eq!(html_to_plain("<ul>\n<li>\n<p>one</p>\n<p>more</p></li><li><div><b>two</b></div></li></ul>"), "- one\n\nmore\n\n- two\n");
+        assert_eq!(html_to_plain("<p>a - <div>b</div>"), "a -\nb\n");
+    }
+
+    #[test]
     fn plain_text_as_a_page_keeps_its_paragraphs_and_lines() {
         let html = convert_text("a < b\nnext\r\n\r\nsecond", TextFormat::Txt, TextFormat::Html, "x").unwrap();
         assert!(html.contains("<p>a &lt; b<br>\nnext</p>\n<p>second</p>"), "{html}");
+    }
+
+    #[test]
+    fn angle_brackets_that_are_no_tag_stay_in_the_text() {
+        assert_eq!(html_to_plain("<p>if a < b then c > d</p>"), "if a < b then c > d\n");
+        assert_eq!(html_to_plain("<p>I <3 it, 1<2</p>end"), "I <3 it, 1<2\n\nend\n");
+        assert_eq!(html_to_plain("<a title=\"a > b\" href = 'x>y'>link</a>"), "link\n");
+        assert_eq!(html_to_plain("<a href=it's>link</a>, <b title=\"open>bold</b>"), "link, bold\n");
     }
 
     #[test]
@@ -606,9 +759,24 @@ mod tests {
     }
 
     #[test]
+    fn a_less_than_sign_in_a_script_does_not_swallow_the_page() {
+        assert_eq!(html_to_plain("<p>a</p><script>for (i=0;i<n;i++) {}</script><p>b</p>"), "a\n\nb\n");
+        assert_eq!(html_to_plain("<p>a</p><SCRIPT>if (x<y) { s = '<!--' }</Script >b"), "a\n\nb\n");
+        assert_eq!(html_to_plain("<head><style>p::before{content:'<'}</style></head><body>b</body>"), "b\n");
+        assert_eq!(html_to_plain("a<script>never closed <b>"), "a\n");
+    }
+
+    #[test]
     fn a_pair_that_is_not_offered_is_an_error() {
         assert!(convert_text("x", TextFormat::Html, TextFormat::Md, "").is_err());
         assert!(convert_text("x", TextFormat::Txt, TextFormat::Txt, "").is_err());
+    }
+
+    #[test]
+    fn a_page_without_the_end_of_its_head_keeps_its_words() {
+        assert_eq!(html_to_plain("<head><meta charset=utf-8><title>T</title><body><p>Hi</p></body>"), "Hi\n");
+        assert_eq!(html_to_plain("<html><head>\n<title>T</title>\n<h1>Hi</h1><p>there</p>"), "Hi\n\nthere\n");
+        assert_eq!(html_to_plain("<head><title>T</title></head><p>Hi</p>"), "Hi\n");
     }
 
     #[test]

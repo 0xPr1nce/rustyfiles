@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Development aid (RF_SELFTEST): the file operation engine and its undo, run for real in a
 /// scratch folder, each step checked; prints PASS or FAIL lines and quits.
@@ -276,6 +277,48 @@ enum SelfTest {
             .link(name: "Apps", target: "/Applications"),
         ], "a browser's bookmark file is read, its toolbar folder first")
         check(Bookmarks.parse(Bookmarks.toHTML(marks)) == marks, "the bookmarks bar is written as a bookmark file that reads back the same")
+        do {
+            let linkWithIcon = Bookmark.link(name: "Docs", target: "/tmp/docs", icon: "star")
+            let folderWithIcon = Bookmark.folder(name: "Work", children: [linkWithIcon], icon: "code")
+            let encoder = JSONEncoder(), decoder = JSONDecoder()
+            let encoded = try? encoder.encode([linkWithIcon, folderWithIcon])
+            let decoded = encoded.flatMap { try? decoder.decode([Bookmark].self, from: $0) }
+            check(decoded == [linkWithIcon, folderWithIcon] && decoded?[0].customIcon == "star" && decoded?[1].customIcon == "code",
+                  "bookmarks with custom icons round-trip through JSON (issue 4065)")
+
+            let legacyJSON = Data(#"[{"kind":"link","name":"Old","target":"/tmp/old"},{"kind":"folder","name":"Group","children":[]}]"#.utf8)
+            let legacy = try? decoder.decode([Bookmark].self, from: legacyJSON)
+            check(legacy?.count == 2 && legacy?[0].customIcon == nil && legacy?[1].customIcon == nil,
+                  "legacy bookmarks JSON without icon decodes with nil customIcon (issue 4065)")
+
+            let defaultJSON = (try? encoder.encode(Bookmark.link(name: "Plain", target: "/tmp/plain"))).flatMap { String(data: $0, encoding: .utf8) }
+            check(defaultJSON != nil && defaultJSON?.contains("\"icon\"") == false,
+                  "encoding a default bookmark omits the icon key (issue 4065)")
+
+            check(linkWithIcon.renamed("Notes").customIcon == "star" && folderWithIcon.renamed("Projects").customIcon == "code",
+                  "renaming a bookmark preserves its custom icon (issue 4065)")
+            check(linkWithIcon.withIcon(nil).customIcon == nil && linkWithIcon.withIcon("").customIcon == nil,
+                  "withIcon(nil) and withIcon(\"\") reset custom icon to default (issue 4065)")
+
+            let bmDir = root.appendingPathComponent("bm-dir")
+            let bmFile = root.appendingPathComponent("bm-file.txt")
+            try? fm.createDirectory(at: bmDir, withIntermediateDirectories: true)
+            try? "x".write(to: bmFile, atomically: true, encoding: .utf8)
+            check(BookmarksBar.resolvedIcon(for: linkWithIcon) == "star"
+                  && BookmarksBar.resolvedIcon(for: folderWithIcon) == "code"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "Dir", target: bmDir.path)) == "folder"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "File", target: bmFile.path)) == "file"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "Web", target: "https://example.com")) == "globe"
+                  && BookmarksBar.resolvedIcon(for: .folder(name: "Grp", children: [])) == "folder-open",
+                  "BookmarksBar.resolvedIcon uses custom icon or falls back to default (issue 4065)")
+
+            let missingIcons = Bookmark.iconChoices.map(\.name).filter { name in
+                let img = Icons.named(name)
+                return img.size.width <= 0 || img.size.height <= 0 || img.representations.isEmpty
+            }
+            check(Bookmark.iconChoices.count == 20 && missingIcons.isEmpty,
+                  "every Bookmark.iconChoices entry resolves to a non-empty icon (issue 4065)")
+        }
         check(GitRepo.isValidBranchName("feature/new-look") && !GitRepo.isValidBranchName("bad name")
               && !GitRepo.isValidBranchName("a..b") && !GitRepo.isValidBranchName("-x") && !GitRepo.isValidBranchName("x.lock"),
               "a branch name is checked as git does")
@@ -293,6 +336,12 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 0.3)
         check(Lockers.holders([held]).contains { $0.pid == holder.processIdentifier }, "\"Programs using it\" finds a program that has the file open")
         holder.terminate()
+        // (Ferry itself is not started here: it would announce this Mac on the network)
+        var presence = FerryPresence(chosen: .off)
+        presence.forPage = true
+        check(presence.now == .everyone && presence.chosen == .off, "the Ferry page shows this Mac to everyone and keeps the choice")
+        presence.chosen = .trusted
+        check(presence.now == .trusted, "a choice made on the Ferry page holds at once")
         let qa = QuickCommands.arguments("--open \"two words\" {selection} -C {folder}", folder: URL(fileURLWithPath: "/tmp/d"),
                                          selection: [URL(fileURLWithPath: "/a b"), URL(fileURLWithPath: "/c")])
         check((try? qa.get()) == ["--open", "two words", "/a b", "/c", "-C", "/tmp/d"], "a command's arguments get the folder and the selection")
@@ -302,6 +351,14 @@ enum SelfTest {
 
         // 0. the Git look-up ends at the disk's root and finds a repository from inside it (issue 429)
         check(GitRepo.repoRoot(URL(fileURLWithPath: "/")) == nil, "no repository above the root")
+        do {
+            let st = GitRepo.withSubmodulesClosed(["status", "--porcelain=v2", "--ignore-submodules=none", "--", "."])
+            check(st.first == "status" && st.filter { $0.hasPrefix("--ignore-submodules") } == ["--ignore-submodules=dirty"] && st.suffix(3) == ["--porcelain=v2", "--", "."],
+                  "a git status leaves submodules' work trees alone, whatever the caller asks (\(st))")
+            check(GitRepo.withSubmodulesClosed(["status"]) == ["status", "--ignore-submodules=dirty"]
+                  && GitRepo.withSubmodulesClosed(["fetch", "--ignore-submodules=none"]) == ["fetch", "--ignore-submodules=none"],
+                  "only git status gets the submodule rule")
+        }
         check(GitRepo.repoRoot(URL(string: "file:///../")!) == nil, "a URL above the root ends too")
         let repo = root.appendingPathComponent("repo")
         try? fm.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
@@ -387,6 +444,20 @@ enum SelfTest {
         for _ in 0..<2 { scroll(sv, changed, dx: 20) }
         scroll(sv, ended, dx: 0)
         check(swiped.isEmpty, "a short sideways nudge is not a swipe")
+
+        let package = root.appendingPathComponent("Sample.app")
+        try? fm.createDirectory(at: package.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        fm.createFile(atPath: package.appendingPathComponent("Contents/data.bin").path, contents: Data(count: 3_000_000))
+        PropertiesWindow.show([package])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let window = NSApp.windows.first { $0.windowController is PropertiesWindow && $0.title.contains("Sample") }
+            func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+            let shown = window?.contentView.map(texts) ?? []
+            func shows(_ size: UInt64) -> Bool { shown.contains { $0.hasPrefix(formatSize(bytes: size) + " (") } }
+            check(shows(folderSize(path: package.path)) && shows(folderSizeWith(path: package.path, onDisk: true)) && !shows(0),
+                  "Properties gives an app the same size and size on disk as the list, not 0 (\(shown))")
+            window?.close()
+        }
 
         // 0c. a full folder keeps room under its last row whose right click opens the
         // folder's own menu (Open in Terminal…): the inset below the document
@@ -550,6 +621,31 @@ enum SelfTest {
                     check(pb.count == 1 && TrashBin.origin(of: pb[0].from) == b.appendingPathComponent("big.bin"), "Trash remembers the origin")
                     if let t = pb.first { _ = try? TrashBin.putBack([(trashed: t.from, origin: t.to)]) }
                     check(fm.fileExists(atPath: b.appendingPathComponent("big.bin").path), "Put Back returns it")
+                    // 8b. deleting for good: an item that is already gone is passed over, and two runs over the same items get on
+                    let bin = root.appendingPathComponent("bin")
+                    func fillBin() -> [URL] {
+                        (0..<40).map { i in
+                            let u = bin.appendingPathComponent("item\(i)")
+                            try? fm.createDirectory(at: u.appendingPathComponent("inner"), withIntermediateDirectories: true)
+                            for n in 0..<10 { fm.createFile(atPath: u.appendingPathComponent("inner/\(n)").path, contents: Data()) }
+                            return u
+                        }
+                    }
+                    func leftInBin() -> Int { (try? fm.contentsOfDirectory(atPath: bin.path))?.count ?? -1 }
+                    var doomed = fillBin()
+                    try? fm.removeItem(at: doomed[2])
+                    let dangling = bin.appendingPathComponent("link")
+                    try? fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nowhere/at-all")
+                    doomed.append(dangling)
+                    let passedOver = (try? TrashBin.delete(doomed)) != nil
+                    check(passedOver && leftInBin() == 0, "deleting passes over an item that is gone and takes the rest, a link to nothing too (\(leftInBin()) left)")
+                    let both = fillBin()
+                    let failed = OSAllocatedUnfairLock(initialState: 0)
+                    DispatchQueue.concurrentPerform(iterations: 2) { _ in
+                        do { try TrashBin.delete(both) } catch { failed.withLock { $0 += 1 } }
+                    }
+                    let failures = failed.withLock { $0 }
+                    check(failures == 0 && leftInBin() == 0, "two deletes of the same items at once both finish (\(failures) failed, \(leftInBin()) left)")
                     // 9. the organizer: pictures into Pictures/, then ⌘Z brings them back
                     let inbox = root.appendingPathComponent("inbox")
                     try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -595,7 +691,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { finish(root) } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -903,6 +999,20 @@ enum SelfTest {
         let second = leftDir.appendingPathComponent("second.txt")
         fm.createFile(atPath: first.path, contents: Data("1".utf8))
         fm.createFile(atPath: second.path, contents: Data("2".utf8))
+
+        // a new tab stands beside the current one, or last (issue 6078)
+        let besideWas = UserDefaults.standard.object(forKey: "newTabsBeside")
+        for beside in [true, false] {
+            AppSettings.newTabsBeside = beside
+            let w = BrowserWindowController(url: root)
+            w.restore([root.path, leftDir.path], active: 0)
+            w.openTab(rightDir)
+            let names = w.tabAddresses.map { ($0 as NSString).lastPathComponent }
+            check(names.firstIndex(of: "pane-right") == (beside ? 1 : 2) && w.activeTab == (beside ? 1 : 2),
+                  beside ? "a new tab opens beside the current one" : "a new tab opens at the end of the tabs")
+            w.close()
+        }
+        if let besideWas { UserDefaults.standard.set(besideWas, forKey: "newTabsBeside") } else { UserDefaults.standard.removeObject(forKey: "newTabsBeside") }
 
         // with "Open new tabs in dual pane" the first tab, a later one and restored ones are split
         // (issue 5621); Settings is not
@@ -1624,6 +1734,100 @@ enum SelfTest {
         }
         grouped()
         done()
+    }
+
+    /// 25. files shown from another app ("Show in Finder") go to the tab that already shows their
+    /// folder when the switch is on; only a folder no tab shows opens a window.
+    /// (Names are compared sorted: they come in list order, which the sort and group settings decide.)
+    private static func showInOpenTab(_ root: URL, then done: @escaping () -> Void) {
+        let dirs = ["one", "two", "three"].map { root.appendingPathComponent("show/\($0)") }, fm = FileManager.default
+        for d in dirs {
+            try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+            for n in ["a", "b", "c"] { fm.createFile(atPath: d.appendingPathComponent("\(n).txt").path, contents: Data("1".utf8)) }
+        }
+        let d = UserDefaults.standard, keys = ["externalInNewWindow", "reuseExistingTab"], was = keys.map { d.object(forKey: $0) }
+        AppSettings.externalInNewWindow = true
+        d.removeObject(forKey: "reuseExistingTab")
+        let app = AppDelegate.shared, before = app.controllers.count
+        func show(_ dir: Int, _ names: String...) { app.application(NSApp, open: names.map { dirs[dir].appendingPathComponent($0) }) }
+        let wc = app.openWindow(at: dirs[0])
+        wc.openTab(dirs[1], activate: true)
+        func later(_ then: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated(then) } }
+        later {
+            show(1, "a.txt")
+            check(app.controllers.count == before + 2, "a file shown from another app opens a window until the switch is turned on")
+            app.controllers.last!.close()
+            AppSettings.reuseExistingTab = true
+            wc.list.onTypeToFilter?("b")
+            show(1, "c.txt")
+            later {
+                check(wc.activeTab == 1 && wc.list.selectedNames == ["c.txt"], "a file shown from another app is selected in the open tab, past a filter (\(wc.list.selectedNames))")
+                wc.window!.miniaturize(nil)
+                show(0, "a.txt", "c.txt")
+                later {
+                    check(!wc.window!.isMiniaturized, "a minimized window comes back to show the file")
+                    check(wc.activeTab == 0 && wc.list.selectedNames.sorted() == ["a.txt", "c.txt"], "files shown from another app go to the tab that has their folder (\(wc.activeTab), \(wc.list.selectedNames))")
+                    wc.toggleDualPane(nil)
+                    wc.navigate(to: dirs[2])
+                    show(0, "b.txt")
+                    later {
+                        check(wc.list === wc.leftList && wc.list.selectedNames == ["b.txt"], "in a split tab the pane that has the folder is used (\(wc.list.selectedNames))")
+                        check(wc.tabURLs.count == 2 && app.controllers.count == before + 1, "no tab or window is added for a folder that is open")
+                        wc.toggleDualPane(nil)
+                        show(2, "a.txt", "b.txt")
+                        later {
+                            let new = app.controllers.last!
+                            check(app.controllers.count == before + 2 && new.tabURLs.count == 1 && new.list.selectedNames.sorted() == ["a.txt", "b.txt"], "a folder no tab shows opens one window (\(new.list.selectedNames))")
+                            new.close()
+                            wc.close()
+                            for (k, v) in zip(keys, was) { d.set(v, forKey: k) }
+                            done()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 25. a search's text in the status bar stays with its tab and its pane, and comes back with them.
+    private static func searchText(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("search-text")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("findme.txt").path, contents: nil)
+        // the user's own settings are used: put this one back as it was
+        let d = UserDefaults.standard, was = d.object(forKey: "performanceInfo")
+        AppSettings.performanceInfo = true
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        let left = wc.leftList.status, right = wc.rightList.status
+        let finished = String(localized: "Search finished · \(1.formatted()) found")
+        func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
+            let deadline = Date().addingTimeInterval(6)
+            func poll() {
+                if ready() { return next(true) }
+                if Date() >= deadline { return next(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { poll() } }
+            }
+            poll()
+        }
+        waitUntil({ wc.list.folder != nil && !left.performance.isEmpty }) { listed in
+            wc.openTab(BrowserTab.searchURL(root: dir, query: "findme"), activate: true)
+            waitUntil({ left.performance == finished }) { searched in
+                // the folder in a second pane beside the search
+                wc.toggleDualPane(nil)
+                wc.navigate(to: dir)
+                waitUntil({ wc.rightList.url == dir.standardizedFileURL && wc.rightList.folder != nil }) { split in
+                    wc.selectPreviousTab(nil)
+                    check(listed && left.performance != finished && !left.performance.isEmpty && !left.searching,
+                          "another tab shows its own text in the status bar, not the search's (\(left.performance))")
+                    wc.selectNextTab(nil)
+                    check(searched && split && left.performance == finished && right.performance != finished,
+                          "a search's text comes back with its tab, in its own pane (\(left.performance), \(right.performance))")
+                    if let was { d.set(was, forKey: "performanceInfo") } else { d.removeObject(forKey: "performanceInfo") }
+                    wc.close()
+                    done()
+                }
+            }
+        }
     }
 
     /// A list of its own in a window kept off the screen, so no drag test takes the focus.

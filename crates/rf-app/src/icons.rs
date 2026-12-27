@@ -341,6 +341,13 @@ pub fn has_sure_thumbnail(e: &Entry) -> bool {
     !e.is_dir() && !e.is_cloud_placeholder() && sure_thumbnail_type(e)
 }
 
+/// The picture files whose thumbnail is smaller than the size asked for only when the picture itself is (issue 2542). Not the types
+/// that can answer with a small preview kept inside a big file (a Photoshop file, a camera's RAW), and not a file kept in the cloud,
+/// whose picture is the provider's.
+pub fn thumbnail_tells_real_size(e: &Entry) -> bool {
+    !e.is_dir() && !e.is_cloud_placeholder() && matches!(&*e.ext, "jpg" | "jpeg" | "jfif" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff")
+}
+
 fn sure_thumbnail_type(e: &Entry) -> bool {
     matches!(category(e), Category::Image | Category::Video | Category::Pdf)
         || matches!(&*e.ext, "docx" | "pptx" | "xlsx" | "psd" | "psb" | "pdd" | "blend" | "3mf" | "stl" | "glb")

@@ -1075,8 +1075,8 @@ impl SidebarTree {
         let (drop_bg, drop_border) = (p.selection, p.accent);
         let full_name = deep.then(|| SharedString::from(crate::rtl::display_text(&info.label)));
         // a USB stick's or a disc's root: "Güvenle çıkar" at the row's end, as in Explorer's navigation pane
-        let eject_letter = (cx.global::<crate::settings::Settings>().sidebar_eject_button && matches!(root, Some(RootKind::Removable | RootKind::Optical | RootKind::External)))
-            .then(|| info.path.to_str().and_then(|s| s.chars().next()).filter(|c| c.is_ascii_alphabetic()))
+        let eject_letter = (cx.global::<crate::settings::Settings>().sidebar_eject_button && matches!(root, Some(RootKind::Fixed | RootKind::Removable | RootKind::Optical | RootKind::External)))
+            .then(|| crate::places::eject_letter(&self.places.read(cx).drives, &info.path))
             .flatten();
         let eject_hover = p.pressed;
         let row_h = row_height(ix, self.row_h, &self.taller);

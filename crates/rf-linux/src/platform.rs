@@ -171,10 +171,18 @@ pub mod accent {
         AccentPalette { shades: [mix(base, w, 0.60), mix(base, w, 0.40), mix(base, w, 0.20), base, mix(base, 0, 0.20), mix(base, 0, 0.40), mix(base, 0, 0.60)] }
     }
 
+    /// A colour as the user writes it: "#1A2B3C", "1a2b3c", or the short "#abc", as rf-win reads it. `None` for anything else.
     pub fn parse_hex(text: &str) -> Option<u32> {
         let s = text.trim().trim_start_matches('#');
-        if s.len() != 6 { return None; }
-        u32::from_str_radix(s, 16).ok()
+        // (`from_str_radix` alone takes a sign: "+12345" was a colour)
+        if !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        let n = u32::from_str_radix(s, 16).ok()?;
+        match s.len() {
+            6 => Some(n),
+            // each digit twice: "abc" is "aabbcc"
+            3 => Some((n >> 8) * 0x11_0000 | (n >> 4 & 0xF) * 0x1100 | (n & 0xF) * 0x11),
+            _ => None,
+        }
     }
 
     pub fn to_hex(color: u32) -> String { format!("#{:06X}", color & 0x00FF_FFFF) }
@@ -199,6 +207,18 @@ pub mod accent {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The same colours as rf-win's `parse_hex` takes and refuses.
+        #[test]
+        fn a_colour_is_read_as_the_user_writes_it() {
+            assert_eq!(parse_hex("#1A2B3C"), Some(0x1A2B3C));
+            assert_eq!(parse_hex("  1a2b3c "), Some(0x1A2B3C));
+            assert_eq!(parse_hex("#abc"), Some(0xAABBCC));
+            assert_eq!(parse_hex("#000000"), Some(0));
+            for bad in ["", "#", "#12345", "#1234567", "turuncu", "#GGGGGG", "12 34 56", "+12345", "#+ab"] {
+                assert_eq!(parse_hex(bad), None, "{bad:?}");
+            }
+        }
 
         #[test]
         fn kde_accent_and_window_colour_are_read() {
@@ -1799,6 +1819,9 @@ pub mod fileops {
     pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &quiet())
     }
+    pub fn delete_on_device(paths: &[PathBuf], tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        delete_tracked(paths, true, tracker)
+    }
     pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &tracker)
     }
@@ -1867,15 +1890,15 @@ pub mod fileops {
             Err(std::io::Error::last_os_error())
         }
     }
+    /// The first free name in `dir`: `stem` and `ext`, then "stem (2)", … `ext` comes with its dot (".png"), as the app gives it to
+    /// rf-win's: a dot put here as well named a pasted picture "x..png".
     pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-        let base = if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") };
-        let first = dir.join(&base);
+        let first = dir.join(format!("{stem}{ext}"));
         // (a link that leads nowhere has its name all the same: `exists` asks where it leads)
         let free = |p: &Path| std::fs::symlink_metadata(p).is_err();
         if free(&first) { return first; }
         for n in 2..=9999 {
-            let name = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
-            let p = dir.join(name);
+            let p = dir.join(format!("{stem} ({n}){ext}"));
             if free(&p) { return p; }
         }
         first
@@ -1889,7 +1912,8 @@ pub mod fileops {
         anyhow::bail!("shell folders are not implemented on Linux yet")
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        // (the dot stays with the extension)
+        let (stem, ext) = name.split_at(name.rfind('.').unwrap_or(name.len()));
         let p = unique_name(dir, stem, ext);
         // (never an existing file, whatever took the name meanwhile)
         std::fs::File::create_new(&p)?;
@@ -1905,6 +1929,21 @@ pub mod fileops {
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             d
+        }
+
+        /// The extension comes with its dot, as the app passes it: a pasted picture was named "x..png".
+        #[test]
+        fn a_free_name_has_one_dot_before_its_extension() {
+            let d = folder("unique");
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted.png"));
+            std::fs::write(d.join("pasted.png"), b"").unwrap();
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted (2).png"));
+            // no extension: a folder
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder"));
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder (2)"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b.txt"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b (2).txt"));
+            let _ = std::fs::remove_dir_all(&d);
         }
 
         #[test]
@@ -4488,7 +4527,10 @@ pub mod openrules {
     /// Starts `program` with the file as its argument, in the file's folder (what "Open with" does for a program the user chose).
     /// The file goes over as one argument of its own, not through a quoted command line: a name may hold a quote.
     pub fn open_in(program: &str, file: &Path) -> anyhow::Result<()> {
-        crate::shell::spawn_detached(Path::new(program), [file.as_os_str()], file.parent())
+        crate::shell::spawn_detached(Path::new(program), [file.as_os_str()], file.parent())?;
+        let file = file.to_path_buf();
+        std::thread::spawn(move || crate::recent::note(&file));
+        Ok(())
     }
 }
 
@@ -4633,6 +4675,7 @@ pub mod portable {
 
     pub fn data_dir_for(_exe: &Path, _is_file: &dyn Fn(&Path) -> bool) -> Option<PathBuf> { None }
     pub fn data_dir() -> Option<PathBuf> { None }
+    pub fn can_go_away() -> bool { false }
     pub fn launcher() -> Option<PathBuf> { None }
     pub fn mark_window(_hwnd: isize, _app_id: &str) {}
 }
@@ -4835,6 +4878,11 @@ pub mod recycle {
             }
         }
         rf_core::recycle_bin::empty_through(&LinuxTrash)
+    }
+
+    /// Deletes the picked items for good and checks the listing before and after.
+    pub fn delete_verified(keys: &[String]) -> rf_core::recycle_bin::DeleteReport {
+        rf_core::recycle_bin::delete_through(&ShellBin::new(keys), keys)
     }
 
     fn info_in(trash: Option<&Trash>) -> anyhow::Result<(u64, u64)> {
@@ -5342,7 +5390,8 @@ pub mod shell {
     pub fn set_open_owner(_hwnd: isize) {}
     pub fn suppress_critical_error_dialogs() {}
     pub fn notify_updated(_dir: &Path) {}
-    pub fn note_recent(_path: &Path) {}
+    /// A file opened from here goes to the desktop's recent items (Home's Recent reads them).
+    pub fn note_recent(path: &Path) { crate::recent::note(path) }
     pub fn records_recent(_path: &Path) -> bool { false }
     pub fn set_terminal(_program: &str, _profile: &str, _args: Vec<String>) {}
     pub fn wt_arguments_for(_profile: &str) -> String { String::new() }
@@ -6051,6 +6100,8 @@ pub mod watch {
     use std::path::Path;
     use std::time::Duration;
 
+    pub use crate::inotify::why;
+
     /// Keeps the watch alive (crate::inotify); drop to stop.
     pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);
     #[derive(Debug, Clone, Default)]
@@ -6132,6 +6183,7 @@ pub mod window {
     pub fn set_click_through(_hwnd: isize) {}
     pub fn rect_of(_hwnd: isize) -> Option<[i32; 4]> { None }
     pub fn look_active(_hwnd: isize) {}
+    pub fn look_inactive(_hwnd: isize) {}
     pub fn reveal_workspace(_hwnd: isize) {}
     pub fn scale_at_screen(_x: i32, _y: i32) -> f32 { 1.0 }
     pub fn raise_no_activate(_hwnd: isize) {}

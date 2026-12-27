@@ -3,8 +3,9 @@
 //! Apply is disabled while any conflict exists. Renames run on a background thread using a
 //! swap-safe two-phase scheme (`rf_core::rename::plan`).
 //!
-//! Embed: `cx.new(|cx| BulkRename::new(paths, window, cx))`, subscribe to [`BulkRenameEvent::Close`].
-//! The view renders only the 720x520 card; the caller positions it as an overlay.
+//! [`open`] makes it, over a window; subscribe to [`BulkRenameEvent::Close`]. Without glass the view is only the 720x520 card and the
+//! caller lays it over its window. On HyperGlass it is a window of its own, as the dialogs of `prompt.rs` are: glass lies behind a
+//! whole window, so a card drawn inside one can only be a plain card.
 #![allow(dead_code)]
 
 use crate::t;
@@ -31,6 +32,10 @@ enum Tab {
     Affix,
 }
 
+/// The page's size, as a card and as a window.
+const CARD_W: f32 = 720.;
+const CARD_H: f32 = 520.;
+
 pub struct BulkRename {
     dir: PathBuf,
     names: Vec<String>,
@@ -54,6 +59,10 @@ pub struct BulkRename {
     errors: Vec<String>,
     _subs: Vec<Subscription>,
     _task: Option<Task<()>>,
+    /// The popup material it stands on when it is a window of its own (`None`: the card inside the caller's window).
+    surface: Option<rf_ui::look::Popup>,
+    glass: Option<crate::glass_watch::PopupGlass>,
+    _glass_watch: Option<Task<()>>,
 }
 
 impl EventEmitter<BulkRenameEvent> for BulkRename {}
@@ -68,8 +77,60 @@ pub(crate) fn can_bulk_rename(paths: &[PathBuf]) -> bool {
         && paths.iter().all(|p| p.parent() == Some(dir))
 }
 
-pub fn new(paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<BulkRename>) -> BulkRename {
-    BulkRename::new(paths, window, cx)
+/// Opens the page for `paths` over `window`: as a window of its own on the same glass when `window` shows HyperGlass (its handle comes
+/// back too, and the caller only dims itself), else as a card for the caller to lay over itself.
+pub fn open(paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) -> (Entity<BulkRename>, Option<AnyWindowHandle>) {
+    let owner_hwnd = crate::look::window::hwnd_of(window);
+    if crate::settings::glass_available() && crate::glass::shown(owner_hwnd) {
+        match open_windowed(paths.clone(), owner_hwnd, window, cx) {
+            Ok((view, handle)) => return (view, Some(handle)),
+            Err(e) => log::warn!("bulk rename window: {e:#}"),
+        }
+    }
+    (cx.new(|cx| BulkRename::new(paths, window, cx)), None)
+}
+
+fn open_windowed(paths: Vec<PathBuf>, owner_hwnd: isize, window: &mut Window, cx: &mut App) -> anyhow::Result<(Entity<BulkRename>, AnyWindowHandle)> {
+    let origin = crate::prompt::origin_in_sight(CARD_W, CARD_H, window, cx);
+    let dark = Palette::for_window(window).dark;
+    let surface = theme::popup(cx, true, false);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(px(CARD_W), px(CARD_H))))),
+        display_id: window.display(cx).map(|d| d.id()),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: surface.background(false),
+        ..Default::default()
+    };
+    let handle = cx.open_window_sync(options, move |w, cx| {
+        let hwnd = theme::style_popup(w, cx, dark, false);
+        rf_win::window::set_owner(hwnd, owner_hwnd);
+        crate::glass::keep_out_of_capture(hwnd);
+        let view = cx.new(|cx| {
+            let mut v = BulkRename::new(paths, w, cx);
+            v.surface = Some(surface);
+            if surface.glass() {
+                v.glass = Some(crate::glass_watch::PopupGlass::start_panel(hwnd, dark));
+                v._glass_watch = Some(crate::glass_watch::watch(cx, |b: &mut BulkRename| b.glass.as_mut()));
+            }
+            v
+        });
+        // (Alt+F4 is Cancel: the window under it takes its veil off)
+        let closing = view.downgrade();
+        w.on_window_should_close(cx, move |_, cx| {
+            let _ = closing.update(cx, |_, cx| cx.emit(BulkRenameEvent::Close));
+            true
+        });
+        rf_win::window::bring_to_front(hwnd);
+        view
+    })?;
+    let view = handle.entity(cx)?;
+    Ok((view, handle.into()))
 }
 
 impl BulkRename {
@@ -161,6 +222,9 @@ impl BulkRename {
             errors: Vec::new(),
             _subs: subs,
             _task: None,
+            surface: None,
+            glass: None,
+            _glass_watch: None,
         };
         this.recompute(cx);
         this
@@ -608,14 +672,12 @@ impl Render for BulkRename {
         });
 
         v_flex()
-            .w(px(720.))
-            .h(px(520.))
-            .rounded(px(12.))
             .overflow_hidden()
-            .bg(p.card_bg)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
+            .map(|d| match self.surface {
+                // (the window has the size, the round corners and the shadow)
+                Some(surface) => d.size_full().bg(p.popup_fill(surface, self.glass.as_ref())),
+                None => d.w(px(CARD_W)).h(px(CARD_H)).rounded(px(12.)).bg(p.card_bg).border_1().border_color(p.border).shadow_lg(),
+            })
             .text_color(p.text)
             // Escape leaves, as in every other dialog (the inputs keep their other keys; a text
             // menu open over an input takes the first Escape for itself)

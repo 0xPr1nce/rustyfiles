@@ -1961,13 +1961,16 @@ pub(crate) fn ask_password_in_front(cx: &mut App, archive: std::path::PathBuf, w
     })
 }
 
-/// [`ask_password_in_front`] that hands the password to `got` and keeps nothing.
-pub(crate) fn ask_secret_in_front(cx: &mut App, archive: std::path::PathBuf, wrong: bool, got: impl Fn(String, &mut App) + 'static) -> bool {
-    // The question goes to a main window. The window in front can be the right-click menu's own, which is closing: the prompt was
-    // drawn there and went with it, so no password was asked and nothing was extracted.
+/// The main window a question goes to. The window in front can be the right-click menu's own, which is closing: the prompt was
+/// drawn there and went with it, so no password was asked and nothing was extracted.
+pub(crate) fn main_window_in_front(cx: &mut App) -> Option<AnyWindowHandle> {
     let main = crate::workspace::main_windows(cx);
-    let front = cx.active_window().filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied());
-    let Some(w) = front else { return false };
+    cx.active_window().filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied())
+}
+
+/// [`ask_password_in_front`] that hands the password to `got` and keeps nothing.
+pub(crate) fn ask_secret_in_front(cx: &mut App, archive: std::path::PathBuf, wrong: bool, got: impl Fn(zeroize::Zeroizing<String>, &mut App) + 'static) -> bool {
+    let Some(w) = main_window_in_front(cx) else { return false };
     w.update(cx, |_, window, cx| crate::archive_view::ask_secret(archive, wrong, window, cx, got)).is_ok()
 }
 
@@ -1988,14 +1991,25 @@ fn ask_then_extract(cx: &mut App, mut rest: Vec<std::path::PathBuf>, to: Extract
     ask_then_extract(cx, rest, to);
 }
 
-/// The files to send to the Recycle Bin once `archive` was extracted (issues 3055, 3496): every part of a split set, or nothing when
-/// the archive still holds something the disk does not (`left_out`: a file skipped because its name was taken, a link), or when a
-/// drive's bin would not take them (`no_bin`): the setting never deletes an archive for good.
-fn extracted_to_recycle(archive: &std::path::Path, left_out: bool, no_bin: &dyn Fn(&[std::path::PathBuf]) -> bool) -> Vec<std::path::PathBuf> {
-    if left_out {
+/// The files of `archive` (every part of a split set) with their size and time, as they are before it is extracted. What comes out can
+/// have the name of a part (`report.rar` holding a `report.r00`), so the set is never looked for afterwards.
+fn archive_files(archive: &std::path::Path) -> Vec<(std::path::PathBuf, Option<(u64, std::time::SystemTime)>)> {
+    rf_archive::volume_set(archive).into_iter().map(|p| (p.clone(), stamp_of(&p))).collect()
+}
+
+fn stamp_of(p: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::symlink_metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
+/// The files to send to the Recycle Bin once an archive was extracted (issues 3055, 3496): `set` as [`archive_files`] found it before,
+/// or nothing when the archive still holds something the disk does not (`left_out`: a file skipped because its name was taken, a
+/// link), when one of them is another file by now, or when a drive's bin would not take them (`no_bin`): the setting never deletes an
+/// archive for good.
+fn extracted_to_recycle(set: Vec<(std::path::PathBuf, Option<(u64, std::time::SystemTime)>)>, left_out: bool, no_bin: &dyn Fn(&[std::path::PathBuf]) -> bool) -> Vec<std::path::PathBuf> {
+    if left_out || set.iter().any(|(p, was)| was.is_none() || *was != stamp_of(p)) {
         return Vec::new();
     }
-    let set = rf_archive::volume_set(archive);
+    let set: Vec<_> = set.into_iter().map(|(p, _)| p).collect();
     if no_bin(&set) { Vec::new() } else { set }
 }
 
@@ -2096,12 +2110,13 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 }
             }
         };
+        let set = if recycle && own_file { archive_files(&archive) } else { Vec::new() };
         match rf_archive::extract_asking_planned(&archive, &into, place, &opts, &mut ask, &mut resolve, &mut prog, &stop) {
             Ok((stats, result)) => {
                 links_work.store(stats.skipped, Ordering::Relaxed);
                 *made2.lock() = (result != parent).then_some(result);
                 if recycle && own_file {
-                    *spent2.lock() = extracted_to_recycle(&archive, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
+                    *spent2.lock() = extracted_to_recycle(set, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
                 }
                 Ok(true)
             }
@@ -2509,19 +2524,20 @@ pub(crate) fn copy_hook_stand_ins(sources: &[std::path::PathBuf], temp: &std::pa
         })
 }
 
-/// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.
-pub fn delete_in_shell(cx: &mut App, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
+/// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`. `what`: how
+/// the card names them (their paths end in the phone's own IDs, issue 6399).
+pub fn delete_in_shell(cx: &mut App, what: String, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
     cx.defer(move |cx| {
         crate::workspace::release_paths(&paths, cx);
-        delete_in_shell_now(cx, paths, after);
+        delete_in_shell_now(cx, &what, paths, after);
     });
 }
 
 /// `after` is told whether the delete went well (`true`): the phone's folder then takes the items out of its list as it stands
 /// instead of reading the phone again.
-fn delete_in_shell_now(cx: &mut App, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
-    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), named(&paths));
-    start_with_id(cx, title, move |t| fileops::delete_tracked(&paths, true, t), Some(Box::new(move |ok, cx| after(ok, cx))));
+fn delete_in_shell_now(cx: &mut App, what: &str, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
+    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), short_name(what, 44));
+    start_with_id(cx, title, move |t| fileops::delete_on_device(&paths, t), Some(Box::new(move |ok, cx| after(ok, cx))));
 }
 
 pub fn delete(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool) {
@@ -2589,7 +2605,8 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, his
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         reread(cx);
         crate::disk_usage::forget_deleted(cx, deleted.clone());
-        // what was deleted leaves the tags (only what is really gone: a part that failed keeps its tags)
+        // what was deleted leaves the tags and Home's recent list (only what is really gone: a part that failed stays)
+        crate::workspace::forget_deleted_recent(cx, deleted.clone());
         crate::tags::forget_deleted(cx, deleted);
         if !permanent {
             crate::workspace::reload_bins(cx);
@@ -3618,7 +3635,10 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
             }
         }
         (false, Some(h)) => {
-            gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+            match owner {
+                Some(owner) => crate::fluent_menu::end_active_look(owner, cx),
+                None => gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed),
+            }
             cx.set_global(ScPopup(None));
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }
@@ -4189,7 +4209,7 @@ mod one_per_set_tests {
 
 #[cfg(test)]
 mod extracted_to_recycle_tests {
-    use super::extracted_to_recycle;
+    use super::{archive_files, extracted_to_recycle};
     use std::path::PathBuf;
 
     /// Issues 3055 and 3496: the whole set goes, and nothing goes that was not fully extracted or would be deleted for good.
@@ -4206,11 +4226,18 @@ mod extracted_to_recycle_tests {
         let parts = vec![file("film.part1.rar"), file("film.part2.rar"), file("film.part3.rar")];
         file("film.nfo");
         let bin = |_: &[PathBuf]| false;
-        assert_eq!(extracted_to_recycle(&zip, false, &bin), vec![zip.clone()]);
-        assert_eq!(extracted_to_recycle(&parts[0], false, &bin), parts);
-        assert!(extracted_to_recycle(&zip, true, &bin).is_empty(), "something in it was left out");
+        assert_eq!(extracted_to_recycle(archive_files(&zip), false, &bin), vec![zip.clone()]);
+        assert_eq!(extracted_to_recycle(archive_files(&parts[0]), false, &bin), parts);
+        assert!(extracted_to_recycle(archive_files(&zip), true, &bin).is_empty(), "something in it was left out");
+        // what came out of the archive under the name of a part stays, and so does an archive that is another file now
+        let rar = file("report.rar");
+        let before = archive_files(&rar);
+        file("report.r00");
+        assert_eq!(extracted_to_recycle(before.clone(), false, &bin), vec![rar.clone()]);
+        std::fs::write(&rar, b"what came out").unwrap();
+        assert!(extracted_to_recycle(before, false, &bin).is_empty());
         // (one part the bin does not take keeps the others too)
-        assert!(extracted_to_recycle(&parts[0], false, &|p: &[PathBuf]| p.contains(&parts[2])).is_empty());
+        assert!(extracted_to_recycle(archive_files(&parts[0]), false, &|p: &[PathBuf]| p.contains(&parts[2])).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

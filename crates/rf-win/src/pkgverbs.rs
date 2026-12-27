@@ -365,18 +365,7 @@ fn decode_svg(path: &Path, size: u32) -> Option<crate::thumbs::Bgra> {
     use resvg::{tiny_skia, usvg};
     let bytes = std::fs::read(path).ok()?;
     // (a package's own file: its `<image href>` must not open other files)
-    let mut opt = crate::look::decode::svg_options();
-    if bytes.windows(5).any(|w| w == b"<text") {
-        static FONTS: std::sync::OnceLock<std::sync::Arc<usvg::fontdb::Database>> = std::sync::OnceLock::new();
-        opt.fontdb = FONTS
-            .get_or_init(|| {
-                let mut db = usvg::fontdb::Database::new();
-                db.load_system_fonts();
-                std::sync::Arc::new(db)
-            })
-            .clone();
-    }
-    let tree = usvg::Tree::from_data(&bytes, &opt).ok()?;
+    let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default(), &crate::look::decode::svg_resolvers()).ok()?;
     let tsize = tree.size();
     let (w, h) = (tsize.width().max(1.0), tsize.height().max(1.0));
     let scale = (size as f32 / w.max(h)).max(0.01);

@@ -3,6 +3,7 @@
 //! file that browsers write (Chrome, Edge, Firefox) and that Clover, the tabs-for-Explorer extension, wrote too.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::*;
 use serde::{Deserialize, Serialize};
@@ -39,13 +40,11 @@ pub fn local_path(target: &str) -> Option<PathBuf> {
 }
 
 /// The bar's bookmarks, read from the file once and kept here while the app runs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bookmarks {
-    pub items: Vec<Bookmark>,
+    pub items: Arc<Vec<Bookmark>>,
     /// Set when `load` could not read an existing file (such as a lock or permission error)
     /// so a later `save` does not overwrite the user's bookmarks with an empty list.
-    #[serde(skip)]
     unreadable: bool,
 }
 
@@ -91,8 +90,11 @@ fn ensure_loaded(cx: &mut App) {
 /// Applies edits queued before the initial disk read finished and reports whether the result needs saving.
 fn apply_loaded(mut loaded: Bookmarks, pending: Vec<PendingEdit>) -> (Bookmarks, bool) {
     let had_pending = !pending.is_empty();
-    for edit in pending {
-        edit(&mut loaded.items);
+    if had_pending {
+        let items = Arc::make_mut(&mut loaded.items);
+        for edit in pending {
+            edit(items);
+        }
     }
     (loaded, had_pending)
 }
@@ -118,9 +120,9 @@ pub fn is_loading(cx: &App) -> bool {
 }
 
 /// The bar's bookmarks (starts an asynchronous read from the file the first time).
-pub fn items(cx: &mut App) -> Vec<Bookmark> {
+pub fn items(cx: &mut App) -> Arc<Vec<Bookmark>> {
     ensure_loaded(cx);
-    cx.global::<Bookmarks>().items.clone()
+    Arc::clone(&cx.global::<Bookmarks>().items)
 }
 
 /// Reads the bookmarks file. A damaged file is moved aside, the way the settings file is, so the
@@ -140,13 +142,13 @@ fn load(path: &Path) -> Bookmarks {
         Err(e) => {
             log::warn!("bookmarks: {e}");
             return Bookmarks {
-                items: Vec::new(),
+                items: Arc::new(Vec::new()),
                 unreadable: true,
             };
         }
     };
-    match serde_json::from_str::<Bookmarks>(text.trim_start_matches('\u{feff}')) {
-        Ok(store) => store,
+    match serde_json::from_str::<Vec<Bookmark>>(text.trim_start_matches('\u{feff}')) {
+        Ok(items) => Bookmarks { items: Arc::new(items), unreadable: false },
         Err(e) => {
             log::warn!("bookmarks: {e}");
             rf_core::backup_corrupt(path);
@@ -164,7 +166,7 @@ fn save(path: &Path, store: &Bookmarks) -> std::io::Result<()> {
             "bookmarks file could not be read; refusing to overwrite",
         ));
     }
-    let text = serde_json::to_string_pretty(store).map_err(|e| std::io::Error::other(e))?;
+    let text = serde_json::to_string_pretty(&*store.items).map_err(|e| std::io::Error::other(e))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -207,7 +209,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Vec<Bookmark>) + 'static) {
         return;
     }
     let mut store = cx.global::<Bookmarks>().clone();
-    f(&mut store.items);
+    f(Arc::make_mut(&mut store.items));
     cx.set_global(store.clone());
     spawn_save(store);
     cx.refresh_windows();
@@ -390,6 +392,8 @@ pub fn to_html(items: &[Bookmark]) -> String {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: GPUI's own `test` attribute would come with it and stand for the standard one)
+    use std::sync::Arc;
+
     use super::{Bookmark, Bookmarks, PendingEdit, apply_loaded, load, parse_html, save, to_html};
 
     const SAMPLE: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -460,9 +464,9 @@ mod tests {
 
         // saving after that writes a fresh file and leaves the kept copy alone
         let list = vec![Bookmark::Link { name: "Tools".into(), target: r"C:\Tools".into() }];
-        let store = Bookmarks { items: list.clone(), unreadable: false };
+        let store = Bookmarks { items: Arc::new(list.clone()), unreadable: false };
         save(&path, &store).unwrap();
-        assert_eq!(load(&path).items, list);
+        assert_eq!(*load(&path).items, list);
         assert!(kept[0].exists());
         // and no temporary file is left behind
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
@@ -488,10 +492,10 @@ mod tests {
         let path = dir.join("bookmarks.json");
 
         let original = Bookmarks {
-            items: vec![Bookmark::Link {
+            items: Arc::new(vec![Bookmark::Link {
                 name: "Projects".into(),
                 target: r"D:\Projects".into(),
-            }],
+            }]),
             unreadable: false,
         };
         save(&path, &original).unwrap();
@@ -509,7 +513,7 @@ mod tests {
         assert!(path.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
-        loaded.items.push(Bookmark::Link {
+        Arc::make_mut(&mut loaded.items).push(Bookmark::Link {
             name: "New".into(),
             target: r"C:\New".into(),
         });
@@ -526,7 +530,7 @@ mod tests {
     #[test]
     fn queued_edits_apply_to_loaded_bookmarks_in_order() {
         let loaded = Bookmarks {
-            items: vec![Bookmark::Link { name: "Docs".into(), target: r"C:\Docs".into() }],
+            items: Arc::new(vec![Bookmark::Link { name: "Docs".into(), target: r"C:\Docs".into() }]),
             unreadable: false,
         };
         let pending: Vec<PendingEdit> = vec![
@@ -540,7 +544,7 @@ mod tests {
         let (store, should_save) = apply_loaded(loaded, pending);
         assert!(should_save);
         assert_eq!(
-            store.items,
+            *store.items,
             vec![
                 Bookmark::Link { name: "Documents".into(), target: r"C:\Docs".into() },
                 Bookmark::Link { name: "Tools".into(), target: r"C:\Tools".into() },
@@ -551,17 +555,19 @@ mod tests {
     #[test]
     fn apply_loaded_without_pending_edits_does_not_request_save() {
         let loaded = Bookmarks {
-            items: vec![Bookmark::Link { name: "Docs".into(), target: r"C:\Docs".into() }],
+            items: Arc::new(vec![Bookmark::Link { name: "Docs".into(), target: r"C:\Docs".into() }]),
             unreadable: false,
         };
+        let ptr_before = Arc::clone(&loaded.items);
         let (store, should_save) = apply_loaded(loaded.clone(), Vec::new());
         assert!(!should_save);
         assert_eq!(store, loaded);
+        assert!(Arc::ptr_eq(&store.items, &ptr_before));
     }
 
     #[test]
     fn queued_edits_preserve_unreadable_flag_and_existing_bookmarks() {
-        let unreadable = Bookmarks { items: Vec::new(), unreadable: true };
+        let unreadable = Bookmarks { items: Arc::new(Vec::new()), unreadable: true };
         let pending: Vec<PendingEdit> = vec![Box::new(|b| {
             b.push(Bookmark::Link { name: "New".into(), target: r"C:\New".into() });
         })];
@@ -574,7 +580,7 @@ mod tests {
 
         // An import queued while disk bookmarks are still loading appends as a folder rather than replacing them.
         let disk = Bookmarks {
-            items: vec![Bookmark::Link { name: "Existing".into(), target: r"D:\Existing".into() }],
+            items: Arc::new(vec![Bookmark::Link { name: "Existing".into(), target: r"D:\Existing".into() }]),
             unreadable: false,
         };
         let imported = vec![Bookmark::Link { name: "Imported".into(), target: "https://example.com".into() }];

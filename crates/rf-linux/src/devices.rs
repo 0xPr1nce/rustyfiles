@@ -302,7 +302,7 @@ pub fn drives() -> Vec<(Drive, Volume)> {
             } else {
                 DriveKind::Fixed
             };
-            let d = Drive { root, letter: letter_of(i), label, kind, total, free, fs: v.fs.clone(), external: v.usb, no_media: false };
+            let d = Drive { root, letter: letter_of(i), label, kind, total, free, fs: v.fs.clone(), external: v.usb, no_media: v.mount.is_none() };
             (d, v)
         })
         .collect()

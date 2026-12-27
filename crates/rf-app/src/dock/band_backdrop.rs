@@ -312,8 +312,9 @@ pub(super) fn on_settings(cx: &mut App) {
     let want_on = cx
         .try_global::<crate::settings::Settings>()
         .is_some_and(|s| {
-            (!s.dock_unified && s.dock_maximized_backdrop.is_on())
-                || (s.dock_unified && !s.dock_opaque && !s.dock_performance && crate::settings::glass_available())
+            !s.desktop_only
+                && ((!s.dock_unified && s.dock_maximized_backdrop.is_on())
+                    || (s.dock_unified && !s.dock_opaque && !s.dock_performance && crate::settings::glass_available()))
         });
     match lifecycle_action(want_on, cx.has_global::<BackdropHost>()) {
         LifecycleAction::Start => start_running(cx),

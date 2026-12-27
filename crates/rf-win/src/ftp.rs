@@ -327,6 +327,10 @@ pub fn list_or_ask(url: &str) -> std::io::Result<Vec<Entry>> {
     match sign_in(&u, typed.clone()) {
         Ok((_s, conn)) => list_on(&conn, &u.path),
         Err(Refused::Server { answer, login, error }) => {
+            // A busy server refused the connection, not the login the next download needs (issue 6438).
+            if answer.starts_with("421") {
+                return Err(error);
+            }
             // a refused login is not tried again (unless another folder's question was answered meanwhile): a server may turn a name
             // away without asking for its password, and the next refresh has to ask for another
             let mut kept = logins().lock().unwrap();
@@ -430,6 +434,21 @@ pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> {
     .map_err(|e| failed(crate::tr::tr("FTP klasör oluşturma"), e))
 }
 
+/// Whether the remote directory `dir_url` holds a directory `name` that can be entered.
+fn is_dir(dir_url: &str, name: &str) -> bool {
+    let Ok(u) = parsed(dir_url) else { return false };
+    let Ok((_s, conn)) = connect(&u) else { return false };
+    let path = join(&u.path, name);
+    match conn.utf8_name(&path) {
+        Ok(Some(n)) => unsafe { FtpSetCurrentDirectoryA(conn.h.0, PCSTR(n.as_ptr())) }.is_ok(),
+        Ok(None) => {
+            let w = wide(&path);
+            unsafe { FtpSetCurrentDirectoryW(conn.h.0, PCWSTR(w.as_ptr())) }.is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
 fn safe_leaf_name(name: &str) -> std::io::Result<&str> {
     if name.is_empty()
         || name == "."
@@ -493,7 +512,11 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     }
     let name = name.to_string();
     if let Err(e) = make_dir(dir_url, &name) {
-        // (already there: written into; anything else shows when its files fail)
+        // (already there: written into. Anything else is a failure at once: an empty folder has no file whose upload would fail, and a
+        // move then deleted the folder here)
+        if !is_dir(dir_url, &name) {
+            return Err(e);
+        }
         log::debug!("ftp mkdir {name}: {e}");
     }
     let inner = child_url(dir_url, &name);
@@ -800,6 +823,7 @@ mod tests {
                     let mut user = String::new();
                     for line in BufReader::new(s).lines().map_while(Result::ok) {
                         let answer = match line.split_once(' ').unwrap_or((&line, "")) {
+                            ("USER", "busy") => "421 Too many connections.",
                             ("USER", "stranger") => "530 No such user.",
                             ("USER", u) => {
                                 user = u.to_string();
@@ -817,6 +841,17 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn a_busy_server_does_not_cost_the_next_download_its_login() {
+        let url = format!("ftp://127.0.0.1:{}/d", login_server());
+        set_login(&url, "busy".into(), "right".into());
+        let error = list_or_ask(&url).unwrap_err().to_string();
+        assert!(error.contains("421 Too many connections"), "{error}");
+        let child = parsed(&child_url(&url, "a.txt")).unwrap();
+        let login = logins().lock().unwrap().remove(&child.key());
+        assert_eq!(login, Some(("busy".into(), "right".into())));
     }
 
     /// Issues 2149 and 4785: a server that wants a login said "wrong password" and nothing asked for one.

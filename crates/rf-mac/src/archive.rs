@@ -62,7 +62,7 @@ pub fn is_archive(path: String) -> bool {
 #[derive(uniffi::Object)]
 pub struct Archive {
     path: PathBuf,
-    password: Option<String>,
+    password: Option<rf_archive::Password>,
     /// Every folder inside the archive (by its path, "" for the top) and what is directly in it.
     /// Folders the archive implies without storing them ("a/b/c.txt" alone) are made up here.
     tree: BTreeMap<String, Vec<Entry>>,
@@ -79,7 +79,7 @@ impl Archive {
     #[uniffi::constructor]
     pub fn open(path: String, password: Option<String>) -> Result<Arc<Self>, ArchiveError> {
         let p = PathBuf::from(&path);
-        let opts = rf_archive::Options { password: password.clone(), only: Vec::new(), max_bytes: None, taken: Default::default() };
+        let opts = rf_archive::Options { password: password.map(Into::into), only: Vec::new(), max_bytes: None, taken: Default::default() };
         let entries = rf_archive::list_with(&p, &opts).map_err(ArchiveError::from_anyhow)?;
         let mut tree: BTreeMap<String, BTreeMap<String, Entry>> = BTreeMap::new();
         tree.entry(String::new()).or_default();
@@ -114,7 +114,7 @@ impl Archive {
             }
         }
         let tree = tree.into_iter().map(|(k, v)| (k, v.into_values().collect())).collect();
-        Ok(Arc::new(Archive { path: p, password, tree }))
+        Ok(Arc::new(Archive { path: p, password: opts.password, tree }))
     }
 
     /// Whether `inner` ("" for the top, "a/b") is a folder in the archive.

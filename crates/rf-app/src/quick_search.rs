@@ -1058,8 +1058,8 @@ fn expand_percent_vars(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// Resolve a complete drive path directly, even when it has not been indexed.
-fn direct_file_path(query: &str) -> Option<Item> {
+/// The drive path a query spells out, whether it exists or not.
+fn typed_drive_path(query: &str) -> Option<PathBuf> {
     let query = query.trim();
     // Explorer copies paths in double quotes, and PowerShell can quote them either way.
     let query = query.strip_prefix('"').and_then(|path| path.strip_suffix('"'))
@@ -1073,17 +1073,51 @@ fn direct_file_path(query: &str) -> Option<Item> {
     if !path.is_absolute() || !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) {
         return None;
     }
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() && !metadata.is_dir() {
-        return None;
-    }
-    Some(Item {
-        title: file_name(path),
+    Some(path.to_path_buf())
+}
+
+fn path_item(path: PathBuf, dir: bool) -> Item {
+    Item {
+        title: file_name(&path),
         detail: path.parent().map(|parent| parent.display().to_string()).unwrap_or_default(),
-        target: Target::Path { path: path.to_path_buf(), dir: metadata.is_dir() },
+        target: Target::Path { path, dir },
         section: Section::Files,
         score: 0,
-    })
+    }
+}
+
+/// Resolve a complete drive path directly, even when it has not been indexed.
+fn direct_file_path(query: &str) -> Option<Item> {
+    let path = typed_drive_path(query)?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    (metadata.is_file() || metadata.is_dir()).then(|| path_item(path, metadata.is_dir()))
+}
+
+/// The most rows shown for a typed path that does not exist (yet).
+const MAX_NEAR_PATHS: usize = 8;
+
+/// What a typed drive path that does not exist comes closest to: the entries of its folder that start with its last part (it is still
+/// being typed), else the nearest folder above it that is there. Such a path had nothing but the web search (Discord, 2026-12-26).
+fn near_paths(query: &str) -> Vec<Item> {
+    let Some(path) = typed_drive_path(query) else { return Vec::new() };
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
+    let start = name.to_string_lossy().to_lowercase();
+    let mut near: Vec<(bool, String, PathBuf)> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            name.starts_with(&start).then(|| (!e.path().is_dir(), name, e.path()))
+        })
+        .collect();
+    if near.is_empty() {
+        return folder.ancestors().find(|a| a.is_dir()).map(|a| path_item(a.to_path_buf(), true)).into_iter().collect();
+    }
+    // folders first, then by name
+    near.sort();
+    near.truncate(MAX_NEAR_PATHS);
+    near.into_iter().map(|(file, _, path)| path_item(path, !file)).collect()
 }
 
 /// Searches every source for `query` (blocks: run off the UI thread).
@@ -1094,6 +1128,11 @@ fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, 
     }
     if let Some(item) = direct_file_path(query) {
         return Found { items: vec![item], index_building: false, index_off: false };
+    }
+    let near = near_paths(query);
+    if !near.is_empty() {
+        let items = near.into_iter().chain(search_local(query, engine, false)).collect();
+        return Found { items, index_building: false, index_off: false };
     }
     if fold(query.trim()).is_empty() {
         // nothing typed: what was opened most lately, unless the setting says to show nothing (`quick_search_recent`)
@@ -2853,6 +2892,32 @@ mod tests {
         assert_eq!(super::expand_percent_vars("%%"), "%%");
         assert!(super::direct_file_path(r"%no such name here%\a").is_none());
         assert!(super::direct_file_path("50% off").is_none());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_path_that_is_not_there_offers_what_is_nearest() {
+        let root = std::env::temp_dir().join(format!("rf-near-path-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Reports")).unwrap();
+        std::fs::write(root.join("report.txt"), "a").unwrap();
+        std::fs::write(root.join("other.txt"), "a").unwrap();
+        let paths = |q: &str| super::near_paths(q).into_iter().map(|i| i.target).collect::<Vec<_>>();
+        // half a name: what starts with it, folders first
+        assert_eq!(
+            paths(&root.join("REP").display().to_string()),
+            [Target::Path { path: root.join("Reports"), dir: true }, Target::Path { path: root.join("report.txt"), dir: false }]
+        );
+        // nothing like it: the nearest folder that is there, however far up
+        let above = [Target::Path { path: root.clone(), dir: true }];
+        assert_eq!(paths(&root.join("shell-startup.log").display().to_string()), above);
+        assert_eq!(paths(&root.join(r"no\such\folder").display().to_string()), above);
+        // the web search stays, below them
+        let found = search(&root.join("nope").display().to_string(), WebSearch::Google, false, false, false);
+        assert_eq!(found.items[0].target, above[0]);
+        assert_eq!(found.items.last().unwrap().section, Section::Web);
+        // and what is no drive path is left to the search
+        assert!(paths("report").is_empty() && paths("50% off").is_empty() && paths(r"\\server\share\x").is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
