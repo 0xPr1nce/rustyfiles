@@ -759,7 +759,11 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     if !safe_name(name) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("SFTP upload: {name}: not a name in one folder")));
     }
-    on_server(dir_url, async |sftp, path| put_tree(sftp, local, join(&path, name), 0).await)
+    on_server(dir_url, async |sftp, path| {
+        let mut skipped = SkippedLinks::default();
+        put_tree(sftp, local, join(&path, name), 0, &mut skipped).await?;
+        skipped.finish()
+    })
 }
 
 /// A file's time as SFTP carries it, whole seconds since 1970 in 32 bits: none for a time before 1970 or past 2106.
@@ -774,18 +778,36 @@ fn local_name(local: &Path) -> std::io::Result<String> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))
 }
 
-/// Both server uploads (#223, #1716) can follow a link outside the selected folder or back into it.
-/// Stop on a link found inside it. Silently skipping it would let a move remove the originals.
-pub(crate) fn upload_child(entry: std::fs::DirEntry) -> std::io::Result<PathBuf> {
-    let path = entry.path();
-    if entry.file_type()?.is_symlink() {
-        let message = crate::tr::tr("Klasörün içindeki bir bağlantı yüklemeyi durdurdu ({path})");
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, message.replace("{path}", &path.to_string_lossy())));
-    }
-    Ok(path)
+/// A link can take FTP or SFTP outside the selected folder or back into it (#6853). Send the rest
+/// of the tree, then report the incomplete upload so a move keeps the originals.
+#[derive(Default)]
+pub(crate) struct SkippedLinks {
+    first: Option<PathBuf>,
+    count: usize,
 }
 
-async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) -> std::io::Result<()> {
+impl SkippedLinks {
+    pub(crate) fn include(&mut self, entry: &std::fs::DirEntry) -> std::io::Result<bool> {
+        if !entry.file_type()?.is_symlink() {
+            return Ok(true);
+        }
+        self.first.get_or_insert_with(|| entry.path());
+        self.count += 1;
+        Ok(false)
+    }
+
+    pub(crate) fn finish(self) -> std::io::Result<()> {
+        let Some(first) = self.first else { return Ok(()) };
+        let message = if self.count == 1 {
+            crate::tr::tr("Yükleme tamamlanamadı. Bir bağlantı atlandı ({path})").to_string()
+        } else {
+            crate::tr::tr("Yükleme tamamlanamadı. {count} bağlantı atlandı, ilki {path}").replace("{count}", &self.count.to_string())
+        };
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, message.replace("{path}", &first.to_string_lossy())))
+    }
+}
+
+async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32, skipped: &mut SkippedLinks) -> std::io::Result<()> {
     if !local.is_dir() {
         return put(sftp, local, remote).await;
     }
@@ -801,9 +823,13 @@ async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) 
         log::debug!("sftp mkdir {remote}: {e}");
     }
     for e in std::fs::read_dir(local)? {
-        let p = upload_child(e?)?;
+        let e = e?;
+        if !skipped.include(&e)? {
+            continue;
+        }
+        let p = e.path();
         let name = local_name(&p)?;
-        Box::pin(put_tree(sftp, &p, join(&remote, &name), depth + 1)).await?;
+        Box::pin(put_tree(sftp, &p, join(&remote, &name), depth + 1, skipped)).await?;
     }
     Ok(())
 }
@@ -855,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn an_upload_stops_at_a_link_inside_the_selected_folder() {
+    fn an_upload_sends_the_rest_then_reports_the_first_link_and_the_count() {
         let root = std::env::temp_dir().join(format!("rf-upload-link-{}", std::process::id()));
         let selected = root.join("selected");
         let other = root.join("outside");
@@ -863,19 +889,28 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&selected).unwrap();
         std::fs::create_dir(&other).unwrap();
-        let only_entry = || std::fs::read_dir(&selected).unwrap().next().unwrap().unwrap();
+        let entry = |path: &Path| std::fs::read_dir(&selected).unwrap().flatten().find(|e| e.path() == path).unwrap();
         let plain = selected.join("plain.txt");
         std::fs::write(&plain, b"inside").unwrap();
-        assert_eq!(upload_child(only_entry()).unwrap(), plain);
-        std::fs::remove_file(plain).unwrap();
-        #[cfg(windows)]
-        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&other).output().unwrap().status.success());
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&other, &link).unwrap();
-
-        let error = upload_child(only_entry()).unwrap_err();
+        let second = selected.join("second");
+        for path in [&link, &second] {
+            #[cfg(windows)]
+            assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(path).arg(&other).output().unwrap().status.success());
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&other, path).unwrap();
+        }
+        let mut skipped = SkippedLinks::default();
+        assert!(skipped.include(&entry(&plain)).unwrap());
+        skipped.finish().unwrap();
+        let mut skipped = SkippedLinks::default();
+        assert!(!skipped.include(&entry(&link)).unwrap());
+        assert!(skipped.include(&entry(&plain)).unwrap());
+        assert!(!skipped.include(&entry(&second)).unwrap());
+        let error = skipped.finish().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(error.to_string().contains(&*link.to_string_lossy()));
+        assert!(error.to_string().contains("2 "));
+        assert!(!error.to_string().contains(&*second.to_string_lossy()));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -504,6 +504,12 @@ pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> {
 
 /// [`upload_tree`] under the name `name` (a copy kept beside an item of the same name: "name (2).txt").
 pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Result<()> {
+    let mut skipped = crate::sftp::SkippedLinks::default();
+    put_tree(local, dir_url, name, &mut skipped)?;
+    skipped.finish()
+}
+
+fn put_tree(local: &Path, dir_url: &str, name: &str, skipped: &mut crate::sftp::SkippedLinks) -> std::io::Result<()> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("FTP upload: {name}: not a name in one folder")));
     }
@@ -521,8 +527,10 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     }
     let inner = child_url(dir_url, &name);
     for e in std::fs::read_dir(local)? {
-        let child = crate::sftp::upload_child(e?)?;
-        upload_tree(&child, &inner)?;
+        let e = e?;
+        if skipped.include(&e)? {
+            put_tree(&e.path(), &inner, &e.file_name().to_string_lossy(), skipped)?;
+        }
     }
     Ok(())
 }
