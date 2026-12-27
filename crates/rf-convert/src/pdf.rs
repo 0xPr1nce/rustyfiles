@@ -82,6 +82,22 @@ fn breaks_anywhere(ch: char) -> bool {
     matches!(ch as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFF60 | 0x20000..=0x3FFFF)
 }
 
+/// A line of code with its tabs as the spaces up to the next column of four. Pure.
+fn expand_tabs(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut col = 0;
+    for ch in line.chars() {
+        let width = if ch == '\t' { 4 - col % 4 } else { 1 };
+        if ch == '\t' {
+            out.push_str(&"    "[..width]);
+        } else {
+            out.push(ch);
+        }
+        col += width;
+    }
+    out
+}
+
 fn be16(d: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]))
 }
@@ -840,7 +856,7 @@ impl<'a> Gen<'a> {
             }
             let slot = self.style_slot(false, false, true);
             let mut cur: Vec<Seg> = Vec::new();
-            for ch in span.text.chars() {
+            for ch in expand_tabs(&span.text).chars() {
                 if ch.is_control() || matches!(ch, '\u{200b}' | '\u{feff}' | '\u{ad}') {
                     continue;
                 }
@@ -1331,6 +1347,18 @@ mod tests {
         assert!(text.contains(&format!("/Count {pages}")));
         assert!(text.contains("/URI (https://example.com/5)"));
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn code_keeps_its_tabs() {
+        assert_eq!(expand_tabs("\tif a {\tb\t\tc"), "    if a {  b       c");
+        let Some(f) = fonts() else { return };
+        let width = |code: &str| {
+            let mut g = Gen::new(&f, false).unwrap();
+            let toks = g.code_tokens(&[Span::plain(code)], Look { size: 9.5, bold: false, color: BLACK, mono: true });
+            toks.iter().map(|t| if let Tok::Word(_, w) = t { *w } else { 0.0 }).sum::<f32>()
+        };
+        assert_eq!(width("\tx"), width("    x"));
     }
 
     #[test]
