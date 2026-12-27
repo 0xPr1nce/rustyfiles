@@ -319,6 +319,8 @@ pub mod apps {
         icon: String,
         /// `Terminal=true`: a program that runs in a terminal
         terminal: bool,
+        /// `Path=`: the folder it is started in, when the entry names one
+        folder: String,
     }
 
     /// The entry a `.desktop` file's text holds, when it is one to show: a program with a name and a command, neither hidden
@@ -334,6 +336,7 @@ pub mod apps {
         let mut section = false;
         let (mut exec, mut icon, mut kind) = (String::new(), String::new(), String::new());
         let (mut try_exec, mut hidden, mut no_display, mut terminal) = (None, false, false, false);
+        let mut folder = String::new();
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('[') {
@@ -358,6 +361,7 @@ pub mod apps {
                 "NoDisplay" => no_display = v.eq_ignore_ascii_case("true"),
                 "Hidden" => hidden = v.eq_ignore_ascii_case("true"),
                 "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
+                "Path" => folder = v.to_string(),
                 _ => {}
             }
         }
@@ -371,7 +375,7 @@ pub mod apps {
                 return None;
             }
         }
-        Some(Entry { id: id.to_string(), name, exec, icon, terminal })
+        Some(Entry { id: id.to_string(), name, exec, icon, terminal, folder })
     }
 
     /// The applications of these data folders, each `.desktop` id once (the first folder keeps one it shares with a later
@@ -450,9 +454,14 @@ pub mod apps {
     }
 
     /// Starts `argv` and leaves it running on its own: without a terminal, and reaped on a thread of its own so it is no
-    /// zombie of this window.
-    fn spawn(argv: &[String]) -> anyhow::Result<()> {
-        let mut child = std::process::Command::new(&argv[0])
+    /// zombie of this window. `folder` is where it starts, when that is a folder that is there: many games and Wine's programs
+    /// look for their own files in it.
+    fn spawn(argv: &[String], folder: &str) -> anyhow::Result<()> {
+        let mut cmd = std::process::Command::new(&argv[0]);
+        if Path::new(folder).is_dir() {
+            cmd.current_dir(folder);
+        }
+        let mut child = cmd
             .args(&argv[1..])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -472,7 +481,7 @@ pub mod apps {
         let file = dirs.iter().map(|d| d.join("applications").join(&entry.id)).find(|p| p.is_file()).unwrap_or_default();
         let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, &file.to_string_lossy())
             .ok_or_else(|| anyhow::anyhow!("{}: empty Exec=", entry.id))?;
-        spawn(&if entry.terminal { crate::shell::in_terminal(argv)? } else { argv })
+        spawn(&if entry.terminal { crate::shell::in_terminal(argv)? } else { argv }, &entry.folder)
     }
 
     #[cfg(test)]
@@ -576,6 +585,25 @@ pub mod apps {
             assert!(!entry_of("gimp.desktop", &desktop("GIMP", "gimp")).unwrap().terminal);
         }
 
+        #[test]
+        fn an_application_starts_in_the_folder_its_entry_names() {
+            let d = std::fs::canonicalize(scratch("cwd")).unwrap();
+            std::fs::create_dir(d.join("game")).unwrap();
+            let entry = entry_of("g.desktop", &(desktop("Game", "/bin/sh -c \"pwd > ran && mv ran where\"") + &format!("Path={}/game\n", d.display()))).unwrap();
+            spawn(&exec_argv(&entry.exec, "", "", "").unwrap(), &entry.folder).unwrap();
+            let mark = d.join("game/where");
+            for _ in 0..200 {
+                if mark.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(std::fs::read_to_string(&mark).unwrap().trim_end(), d.join("game").to_str().unwrap());
+            // (a folder that is gone does not keep it from starting)
+            spawn(&["/bin/true".to_string()], "/nonexistent/folder").unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
         /// The Desktop Entry spec expands a field code wherever it stands in an argument ("--title=%c"), and
         /// the deprecated ones (%d %D %n %N %v %m) are removed. %i stands for two arguments, so it is only
         /// expanded where it is the whole one.
@@ -600,7 +628,7 @@ pub mod apps {
             std::fs::write(apps.join("probe.desktop"), desktop("Probe", &format!("/bin/sh -c \"echo hi > {}\" %U", mark.display()))).unwrap();
             let entry = entries_in(&[d.clone()]).into_iter().find(|e| e.id == "probe.desktop").unwrap();
             let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, "").unwrap();
-            spawn(&argv).unwrap();
+            spawn(&argv, "").unwrap();
             for _ in 0..100 {
                 if std::fs::read_to_string(&mark).is_ok_and(|contents| contents == "hi\n") {
                     break;
