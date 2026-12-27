@@ -92,7 +92,11 @@ pub enum Cell {
     /// A number of a CSV file whose text ends in zeros after the point, and that text: `19.90` is not to become `19.9` in another text.
     Decimal(f64, String),
     Bool(bool),
+    /// A truth value of a CSV file written another way than `TRUE` and `FALSE`, and that text: `true` is not to become `TRUE`.
+    BoolAs(bool, String),
     Date(Stamp),
+    /// A date and time of a CSV file written another way than `2024-05-01 13:30:00`, and that text.
+    DateAs(Stamp, String),
 }
 
 /// A number as text: a whole one without a point, any other as the shortest text that reads back the same.
@@ -108,7 +112,7 @@ impl Cell {
             Cell::Text(s) => s.clone(),
             Cell::Int(i) => i.to_string(),
             Cell::Number(n) => number_text(*n),
-            Cell::Decimal(_, s) => s.clone(),
+            Cell::Decimal(_, s) | Cell::BoolAs(_, s) | Cell::DateAs(_, s) => s.clone(),
             Cell::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
             Cell::Date(d) => d.iso(' '),
         }
@@ -129,14 +133,13 @@ impl Cell {
         if field.is_empty() {
             return Cell::Empty;
         }
-        if field.eq_ignore_ascii_case("true") {
-            return Cell::Bool(true);
-        }
-        if field.eq_ignore_ascii_case("false") {
-            return Cell::Bool(false);
+        for (b, word) in [(true, "TRUE"), (false, "FALSE")] {
+            if field.eq_ignore_ascii_case(word) {
+                return if field == word { Cell::Bool(b) } else { Cell::BoolAs(b, field.to_string()) };
+            }
         }
         if let Some(d) = Stamp::parse(field) {
-            return Cell::Date(d);
+            return if field == d.iso(' ') { Cell::Date(d) } else { Cell::DateAs(d, field.to_string()) };
         }
         let dotted;
         let s = if comma_decimal && field.matches(',').count() == 1 && !field.contains('.') {
@@ -821,7 +824,7 @@ mod tests {
     fn every_pair_keeps_the_cells() {
         let dir = tmp("pairs");
         let src = dir.join("data.csv");
-        std::fs::write(&src, "name,qty,price,ok,day,note\nçay,3,2.5,true,2024-05-01,\"a, \"\"b\"\"\"\nkahve,10,0.75,false,2024-05-02 08:30:00,007\n").unwrap();
+        std::fs::write(&src, "name,qty,price,ok,day,note\nçay,3,2.5,TRUE,2024-05-01,\"a, \"\"b\"\"\"\nkahve,10,0.75,FALSE,2024-05-02 08:30:00,007\n").unwrap();
         let expect = read_table(&src).unwrap();
         for via in [TableFormat::Xlsx, TableFormat::Ods, TableFormat::Json, TableFormat::Tsv] {
             let mid = convert_table_file(&src, via, &TableOptions::default()).unwrap();
