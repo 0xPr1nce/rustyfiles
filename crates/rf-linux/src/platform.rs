@@ -4877,6 +4877,11 @@ pub mod recycle {
         rf_core::recycle_bin::empty_through(&LinuxTrash)
     }
 
+    /// Deletes the picked items for good and checks the listing before and after.
+    pub fn delete_verified(keys: &[String]) -> rf_core::recycle_bin::DeleteReport {
+        rf_core::recycle_bin::delete_through(&ShellBin::new(keys), keys)
+    }
+
     fn info_in(trash: Option<&Trash>) -> anyhow::Result<(u64, u64)> {
         let items = list_in(trash)?;
         Ok((items.len() as u64, items.iter().map(|i| i.size).sum()))
