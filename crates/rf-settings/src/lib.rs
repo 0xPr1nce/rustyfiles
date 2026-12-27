@@ -2103,7 +2103,8 @@ pub struct Settings {
     /// The highlighted answer when a copy or move meets names that already exist (Settings > Files > Copy and move).
     pub conflict_primary: ConflictPrimary,
     /// The "name already exists" question opens as the dialog in the middle of the window, wherever the progress shows
-    /// (issues 1524 and 4288: on the status bar's strip it was missed).
+    /// (issues 1524 and 4288: on the status bar's strip it was missed). On since 1.3.5: a missed question looks like a copy that never
+    /// ends (issue 6414). A file that says `false` was turned off by its user and stays off.
     pub conflict_in_dialog: bool,
     /// The format a picture from the clipboard is saved in when pasted as a file (issue 2795).
     pub paste_image_format: PasteImageFormat,
@@ -3262,7 +3263,7 @@ impl Default for Settings {
             fast_recycle: true,
             copy_verify: CopyVerify::Off,
             conflict_primary: ConflictPrimary::KeepBoth,
-            conflict_in_dialog: false,
+            conflict_in_dialog: true,
             paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
