@@ -517,6 +517,11 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
 
 /// The shell's picture for `path`: blocking, so only from a worker thread (see [`get_image`]).
 fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
+    if matches!(kind, Kind::Icon)
+        && let Some(b) = fallback_type_icon(path, size)
+    {
+        return Ok(b);
+    }
     ensure_com();
     let w = wide(path);
     let factory: IShellItemImageFactory = match unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) } {
@@ -552,6 +557,9 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                 if is_common_picture(path)
                     && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
                 {
+                    return Ok(b);
+                }
+                if let Some(b) = fallback_type_icon(path, size) {
                     return Ok(b);
                 }
                 (get_icon()?, true)
@@ -999,9 +1007,243 @@ fn registered_per_file_icon(ext: &str) -> bool {
 /// [`registered_per_file_icon`]'s answers.
 static PER_FILE_ICON: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
 
+/// Cached fallback `(icon_file, index)` per lower-case extension for types without `UserChoice` (#3766).
+static FALLBACK_TYPE_ICON: Mutex<Option<std::collections::HashMap<String, Option<(PathBuf, i32)>>>> = Mutex::new(None);
+
 /// A default app changed: whether a type's files have icons of their own is read again (the new app may give them one).
 pub fn forget_icon_registrations() {
     *PER_FILE_ICON.lock() = None;
+    *FALLBACK_TYPE_ICON.lock() = None;
+}
+
+/// Registry and shell-association reads needed by [`resolve_fallback_icon_with`] (#3766), isolated behind a trait so unit
+/// tests can verify every branch without mutating the live registry.
+trait FallbackReg {
+    fn hkcu_string(&self, subkey: &str, value: &str) -> Option<String>;
+    fn hkcr_string(&self, subkey: &str, value: &str) -> Option<String>;
+    fn hkcr_key_exists(&self, subkey: &str) -> bool;
+    fn assoc_default_icon(&self, ext: &str) -> Option<String>;
+}
+
+struct WindowsFallbackReg;
+
+impl FallbackReg for WindowsFallbackReg {
+    fn hkcu_string(&self, subkey: &str, value: &str) -> Option<String> {
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+        crate::bench::reg_string(HKEY_CURRENT_USER, subkey, value)
+            .map(|s| s.split('\0').next().unwrap_or("").to_string())
+    }
+
+    fn hkcr_string(&self, subkey: &str, value: &str) -> Option<String> {
+        use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+        crate::bench::reg_string(HKEY_CLASSES_ROOT, subkey, value)
+            .map(|s| s.split('\0').next().unwrap_or("").to_string())
+    }
+
+    fn hkcr_key_exists(&self, subkey: &str) -> bool {
+        windows_registry::CLASSES_ROOT.open(subkey).is_ok()
+    }
+
+    fn assoc_default_icon(&self, ext: &str) -> Option<String> {
+        use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_DEFAULTICON, AssocQueryStringW};
+        let dotted = wide(&format!(".{ext}"));
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        // SAFETY: `dotted` ends in a zero and `len` is the buffer's size in characters.
+        let hr = unsafe {
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                ASSOCSTR_DEFAULTICON,
+                PCWSTR(dotted.as_ptr()),
+                PCWSTR::null(),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+        };
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (hr == windows::Win32::Foundation::S_OK && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
+    }
+}
+
+/// Splits a `DefaultIcon` string into `(raw_path, icon_index)` handling quoted paths (`"C:\a.dll",0`, `"C:\a.dll,0"`,
+/// `"C:\a,b\c.dll",-5`), unquoted paths, negative resource IDs, and missing indices (default `0`). Pure (#3766).
+fn split_icon_spec(raw: &str) -> Option<(&str, i32)> {
+    let trimmed = raw.split('\0').next().unwrap_or("").trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(close) = rest.find('"') {
+            let inside = rest[..close].trim();
+            let after = rest[close + 1..].trim();
+            if inside.is_empty() {
+                return None;
+            }
+            if after.is_empty() {
+                if let Some((left, right)) = inside.rsplit_once(',')
+                    && let Ok(idx) = right.trim().parse::<i32>()
+                {
+                    let p = left.trim();
+                    return (!p.is_empty()).then_some((p, idx));
+                }
+                return Some((inside, 0));
+            }
+            if let Some(idx_str) = after.strip_prefix(',') {
+                let idx_str = idx_str.trim();
+                let idx = if idx_str.is_empty() { 0 } else { idx_str.parse::<i32>().ok()? };
+                return Some((inside, idx));
+            }
+            return None;
+        }
+    }
+    if let Some((left, right)) = trimmed.rsplit_once(',')
+        && let Ok(idx) = right.trim().parse::<i32>()
+    {
+        let p = left.trim().trim_matches('"').trim();
+        return (!p.is_empty()).then_some((p, idx));
+    }
+    let p = trimmed.trim_matches('"').trim();
+    (!p.is_empty()).then_some((p, 0))
+}
+
+/// Whether `(path, index)` is one of Windows' generic document icons that the shell falls back to when no `UserChoice`
+/// is set (#3766). Pure.
+fn is_generic_icon(path: &Path, index: i32) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).map(|n| n.to_ascii_lowercase());
+    matches!((name.as_deref(), index), (Some("shell32.dll"), 0 | -1) | (Some("imageres.dll"), -2 | 1))
+}
+
+/// Whether a raw `DefaultIcon` string resolves to one of Windows' generic document icons (#3766).
+fn is_generic_icon_spec(raw: &str) -> bool {
+    let Some((path, index)) = split_icon_spec(raw) else { return false };
+    let expanded = crate::folder_custom::expand_env(path);
+    is_generic_icon(Path::new(&expanded), index)
+}
+
+/// Parses a registry `DefaultIcon` string into a safe local `(PathBuf, index)` (#3766).
+///
+/// Rejects empty values, per-file `%1` specs, indirect `@...` resource strings, generic Windows document icons, URL
+/// schemes, and remote UNC/device paths. Expands allowlisted environment variables (`%SystemRoot%`, `%ProgramFiles%`,
+/// etc.) and resolves bare system DLL names (such as `zipfldr.dll,-101`) under `%SystemRoot%\System32`.
+fn parse_default_icon(raw: &str) -> Option<(PathBuf, i32)> {
+    let trimmed = raw.split('\0').next().unwrap_or("").trim();
+    if trimmed.is_empty() || is_file_icon_value(trimmed) {
+        return None;
+    }
+    if trimmed.starts_with('@') || trimmed.trim_matches('"').trim().starts_with('@') {
+        return None;
+    }
+    let (raw_path, index) = split_icon_spec(trimmed)?;
+    if is_file_icon_value(raw_path) || raw_path.starts_with('@') || raw_path.contains("://") {
+        return None;
+    }
+    let expanded = crate::folder_custom::expand_env(raw_path);
+    if expanded.is_empty() || expanded.contains("://") {
+        return None;
+    }
+    let mut path = PathBuf::from(&expanded);
+    if crate::folder_custom::icon_on_another_computer(&path, None) {
+        return None;
+    }
+    if is_generic_icon(&path, index) {
+        return None;
+    }
+    // Bare system DLL names like `zipfldr.dll,-101` live in System32; resolve them explicitly instead of rejecting them.
+    if !expanded.contains('\\') && !expanded.contains('/') && !expanded.contains(':') {
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        path = PathBuf::from(sysroot).join("System32").join(&expanded);
+    }
+    Some((path, index))
+}
+
+/// Resolves a fallback `(icon_file, index)` for a lower-case extension `ext` when `UserChoice` is absent and the shell
+/// only offers a missing or generic icon (#3766).
+///
+/// WHY (#3766): When a program such as 7-Zip registers `HKCR\.<ext>` -> `<ProgId>` and `HKCR\<ProgId>\DefaultIcon`
+/// without creating a `UserChoice` entry, `IShellItemImageFactory::GetImage` falls back to the generic white document
+/// icon while File Explorer displays the ProgId's `DefaultIcon`.
+fn resolve_fallback_icon_with(ext: &str, reg: &impl FallbackReg) -> Option<(PathBuf, i32)> {
+    let file_exts = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.{ext}");
+    if reg.hkcu_string(&format!(r"{file_exts}\UserChoice"), "ProgId").is_some_and(|s| !s.trim().is_empty()) {
+        return None;
+    }
+    // Windows 11 24H2/26H2 (UCPD) stores the user's choice under `UserChoiceLatest\ProgId` (value `"ProgId"`).
+    if reg.hkcu_string(&format!(r"{file_exts}\UserChoiceLatest\ProgId"), "ProgId").is_some_and(|s| !s.trim().is_empty()) {
+        return None;
+    }
+    if let Some(assoc) = reg.assoc_default_icon(ext) {
+        let trimmed = assoc.split('\0').next().unwrap_or("").trim();
+        if !trimmed.is_empty() && (is_file_icon_value(trimmed) || !is_generic_icon_spec(trimmed)) {
+            return None;
+        }
+    }
+    if reg.hkcr_key_exists(&format!(r".{ext}\ShellEx\IconHandler")) {
+        return None;
+    }
+    if let Some(prog_id) = reg.hkcr_string(&format!(".{ext}"), "").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        if reg.hkcr_key_exists(&format!(r"{prog_id}\ShellEx\IconHandler")) {
+            return None;
+        }
+        if let Some(cur_ver) = reg.hkcr_string(&format!(r"{prog_id}\CurVer"), "").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            if reg.hkcr_key_exists(&format!(r"{cur_ver}\ShellEx\IconHandler")) {
+                return None;
+            }
+            if let Some(raw) = reg.hkcr_string(&format!(r"{cur_ver}\DefaultIcon"), "").filter(|s| !s.trim().is_empty()) {
+                if is_file_icon_value(&raw) {
+                    return None;
+                }
+                if let Some(parsed) = parse_default_icon(&raw) {
+                    return Some(parsed);
+                }
+            }
+        }
+        if let Some(raw) = reg.hkcr_string(&format!(r"{prog_id}\DefaultIcon"), "").filter(|s| !s.trim().is_empty()) {
+            if is_file_icon_value(&raw) {
+                return None;
+            }
+            if let Some(parsed) = parse_default_icon(&raw) {
+                return Some(parsed);
+            }
+        }
+    }
+    if let Some(raw) = reg.hkcr_string(&format!(r".{ext}\DefaultIcon"), "").filter(|s| !s.trim().is_empty()) {
+        if is_file_icon_value(&raw) {
+            return None;
+        }
+        if let Some(parsed) = parse_default_icon(&raw) {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+/// Cached lookup of [`resolve_fallback_icon_with`] for a validated lower-case extension (#3766).
+/// Registry queries run outside the mutex lock so workers never block each other.
+fn fallback_icon_location(ext: &str) -> Option<(PathBuf, i32)> {
+    if let Some(known) = FALLBACK_TYPE_ICON.lock().get_or_insert_with(Default::default).get(ext) {
+        return known.clone();
+    }
+    let found = resolve_fallback_icon_with(ext, &WindowsFallbackReg);
+    FALLBACK_TYPE_ICON.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found.clone());
+    found
+}
+
+/// Extracts and fits a fallback file-type icon for `path` when `UserChoice` is missing and the shell would only return a
+/// generic icon (#3766). Returns `None` for directories, unique-icon extensions, types with `UserChoice` or a real shell
+/// icon, or when extraction fails, so callers fall through cleanly to `IShellItemImageFactory::GetImage`.
+fn fallback_type_icon(path: &Path, size: u32) -> Option<Bgra> {
+    if path.is_dir() || path.to_str().is_some_and(|s| s.starts_with("::")) {
+        return None;
+    }
+    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    if ext.is_empty() || ext.len() > 32 || !ext.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+' | '~')) {
+        return None;
+    }
+    if has_unique_icon(&ext) {
+        return None;
+    }
+    let (icon_path, index) = fallback_icon_location(&ext)?;
+    crate::dock::iconload::extract_icon_file(&icon_path, index, icon_step(size)).map(|b| fit_to(b, size))
 }
 
 /// Whether the text of a `DefaultIcon` value says that the icon is in the file itself: `%1`, with or without quotes or an icon index.
@@ -2496,5 +2738,221 @@ mod tests {
         assert!(!matches!(KEPT_ICON, 1 | 2 | 6 | 7));
         assert_ne!(KEPT_ICON, KEPT_VIDEO);
         assert_ne!(KEPT_ICON, KEPT_FOLDER);
+    }
+
+    // ---- Issue #3766: fallback file-type icon when UserChoice is missing
+
+    #[test]
+    fn fallback_default_icon_parser_handles_paths_quotes_env_and_rejects_invalid() {
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let progfiles = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+
+        // Standard path with index, negative resource ID, quoted variants, commas in path, missing index
+        assert_eq!(
+            parse_default_icon(r"C:\Program Files\7-Zip\7z.dll,0"),
+            Some((PathBuf::from(r"C:\Program Files\7-Zip\7z.dll"), 0))
+        );
+        assert_eq!(
+            parse_default_icon(r"C:\Windows\System32\zipfldr.dll,-101"),
+            Some((PathBuf::from(r"C:\Windows\System32\zipfldr.dll"), -101))
+        );
+        assert_eq!(
+            parse_default_icon(r#""C:\path\a.dll",0"#),
+            Some((PathBuf::from(r"C:\path\a.dll"), 0))
+        );
+        assert_eq!(
+            parse_default_icon(r#""C:\path\a.dll,0""#),
+            Some((PathBuf::from(r"C:\path\a.dll"), 0))
+        );
+        assert_eq!(
+            parse_default_icon(r#""C:\a,b\c.dll",-5"#),
+            Some((PathBuf::from(r"C:\a,b\c.dll"), -5))
+        );
+        assert_eq!(
+            parse_default_icon(r#""C:\a,b\c.dll""#),
+            Some((PathBuf::from(r"C:\a,b\c.dll"), 0))
+        );
+        assert_eq!(
+            parse_default_icon(r"C:\Program Files\7-Zip\7z.dll"),
+            Some((PathBuf::from(r"C:\Program Files\7-Zip\7z.dll"), 0))
+        );
+
+        // Environment variable expansion and bare system DLL resolution
+        assert_eq!(
+            parse_default_icon(r"%SystemRoot%\System32\zipfldr.dll,-101"),
+            Some((PathBuf::from(format!(r"{sysroot}\System32\zipfldr.dll")), -101))
+        );
+        assert_eq!(
+            parse_default_icon(r"%ProgramFiles%\7-Zip\7z.dll,0"),
+            Some((PathBuf::from(format!(r"{progfiles}\7-Zip\7z.dll")), 0))
+        );
+        assert_eq!(
+            parse_default_icon("zipfldr.dll,-101"),
+            Some((PathBuf::from(format!(r"{sysroot}\System32\zipfldr.dll")), -101))
+        );
+        assert_eq!(
+            parse_default_icon("shell32.dll,3"),
+            Some((PathBuf::from(format!(r"{sysroot}\System32\shell32.dll")), 3))
+        );
+
+        // Rejects empty, %1 variants, indirect @ strings, generic icons, and UNC/device paths
+        for rejected in [
+            "",
+            "   ",
+            "%1",
+            "\"%1\"",
+            "%1,0",
+            "@%1",
+            r"@%SystemRoot%\System32\shell32.dll,-100",
+            "shell32.dll,0",
+            "shell32.dll,-1",
+            "imageres.dll,-2",
+            "imageres.dll,1",
+            r"C:\Windows\System32\SHELL32.DLL,0",
+            r"%SystemRoot%\System32\imageres.dll,-2",
+            r"\\server\share\x.dll,0",
+            "//server/share/x.dll,0",
+            r"\\.\pipe\x,0",
+        ] {
+            assert_eq!(parse_default_icon(rejected), None, "should reject {rejected:?}");
+        }
+    }
+
+    #[derive(Default)]
+    struct MockFallbackReg {
+        hkcu: std::collections::HashMap<(String, String), String>,
+        hkcr: std::collections::HashMap<(String, String), String>,
+        hkcr_keys: std::collections::HashSet<String>,
+        assoc: std::collections::HashMap<String, String>,
+    }
+
+    impl MockFallbackReg {
+        fn set_hkcu(&mut self, subkey: &str, value: &str, data: &str) {
+            self.hkcu.insert((subkey.to_ascii_lowercase(), value.to_ascii_lowercase()), data.to_string());
+        }
+        fn set_hkcr(&mut self, subkey: &str, value: &str, data: &str) {
+            self.hkcr.insert((subkey.to_ascii_lowercase(), value.to_ascii_lowercase()), data.to_string());
+            self.hkcr_keys.insert(subkey.to_ascii_lowercase());
+        }
+        fn add_hkcr_key(&mut self, subkey: &str) {
+            self.hkcr_keys.insert(subkey.to_ascii_lowercase());
+        }
+        fn set_assoc(&mut self, ext: &str, icon: &str) {
+            self.assoc.insert(ext.to_ascii_lowercase(), icon.to_string());
+        }
+    }
+
+    impl FallbackReg for MockFallbackReg {
+        fn hkcu_string(&self, subkey: &str, value: &str) -> Option<String> {
+            self.hkcu.get(&(subkey.to_ascii_lowercase(), value.to_ascii_lowercase())).cloned()
+        }
+        fn hkcr_string(&self, subkey: &str, value: &str) -> Option<String> {
+            self.hkcr.get(&(subkey.to_ascii_lowercase(), value.to_ascii_lowercase())).cloned()
+        }
+        fn hkcr_key_exists(&self, subkey: &str) -> bool {
+            self.hkcr_keys.contains(&subkey.to_ascii_lowercase())
+        }
+        fn assoc_default_icon(&self, ext: &str) -> Option<String> {
+            self.assoc.get(&ext.to_ascii_lowercase()).cloned()
+        }
+    }
+
+    #[test]
+    fn fallback_decision_respects_userchoice_assoc_iconhandler_curver_and_unique_exts() {
+        // 1. No UserChoice, no UserChoiceLatest, missing/generic AssocQuery -> resolves HKCR\.7z -> 7-Zip.7z -> DefaultIcon
+        let mut reg = MockFallbackReg::default();
+        reg.set_hkcr(".7z", "", "7-Zip.7z");
+        reg.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        assert_eq!(
+            resolve_fallback_icon_with("7z", &reg),
+            Some((PathBuf::from(r"C:\Program Files\7-Zip\7z.dll"), 0))
+        );
+        // Generic AssocQuery result still triggers fallback
+        reg.set_assoc("7z", r"C:\Windows\System32\shell32.dll,0");
+        assert_eq!(
+            resolve_fallback_icon_with("7z", &reg),
+            Some((PathBuf::from(r"C:\Program Files\7-Zip\7z.dll"), 0))
+        );
+
+        // 2. Classic UserChoice set -> returns None
+        let mut with_uc = MockFallbackReg::default();
+        with_uc.set_hkcr(".7z", "", "7-Zip.7z");
+        with_uc.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        with_uc.set_hkcu(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.7z\UserChoice", "ProgId", "WinRAR");
+        assert_eq!(resolve_fallback_icon_with("7z", &with_uc), None);
+
+        // 3. Win11 24H2/26H2 UserChoiceLatest\ProgId set -> returns None
+        let mut with_ucl = MockFallbackReg::default();
+        with_ucl.set_hkcr(".7z", "", "7-Zip.7z");
+        with_ucl.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        with_ucl.set_hkcu(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.7z\UserChoiceLatest\ProgId", "ProgId", "7-Zip.7z");
+        assert_eq!(resolve_fallback_icon_with("7z", &with_ucl), None);
+
+        // 4. AssocQuery returns a real non-generic icon -> returns None
+        let mut with_assoc = MockFallbackReg::default();
+        with_assoc.set_hkcr(".7z", "", "7-Zip.7z");
+        with_assoc.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        with_assoc.set_assoc("7z", r"C:\Program Files\WinRAR\WinRAR.exe,0");
+        assert_eq!(resolve_fallback_icon_with("7z", &with_assoc), None);
+
+        // 5. ShellEx\IconHandler on <ProgId> or .<ext> -> returns None
+        let mut with_prog_handler = MockFallbackReg::default();
+        with_prog_handler.set_hkcr(".7z", "", "7-Zip.7z");
+        with_prog_handler.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        with_prog_handler.add_hkcr_key(r"7-Zip.7z\ShellEx\IconHandler");
+        assert_eq!(resolve_fallback_icon_with("7z", &with_prog_handler), None);
+
+        let mut with_ext_handler = MockFallbackReg::default();
+        with_ext_handler.set_hkcr(".7z", "", "7-Zip.7z");
+        with_ext_handler.set_hkcr(r"7-Zip.7z\DefaultIcon", "", r"C:\Program Files\7-Zip\7z.dll,0");
+        with_ext_handler.add_hkcr_key(r".7z\ShellEx\IconHandler");
+        assert_eq!(resolve_fallback_icon_with("7z", &with_ext_handler), None);
+
+        // 6. CurVer indirection resolves <CurVer>\DefaultIcon first
+        let mut with_curver = MockFallbackReg::default();
+        with_curver.set_hkcr(".abc", "", "App.Doc");
+        with_curver.set_hkcr(r"App.Doc\CurVer", "", "App.Doc.2");
+        with_curver.set_hkcr(r"App.Doc\DefaultIcon", "", r"C:\App\old.dll,0");
+        with_curver.set_hkcr(r"App.Doc.2\DefaultIcon", "", r"C:\App\new.dll,2");
+        assert_eq!(
+            resolve_fallback_icon_with("abc", &with_curver),
+            Some((PathBuf::from(r"C:\App\new.dll"), 2))
+        );
+
+        // 7. DefaultIcon is %1 or generic -> returns None
+        let mut pct1 = MockFallbackReg::default();
+        pct1.set_hkcr(".custom", "", "Custom.File");
+        pct1.set_hkcr(r"Custom.File\DefaultIcon", "", "%1");
+        assert_eq!(resolve_fallback_icon_with("custom", &pct1), None);
+
+        let mut generic = MockFallbackReg::default();
+        generic.set_hkcr(".custom", "", "Custom.File");
+        generic.set_hkcr(r"Custom.File\DefaultIcon", "", "imageres.dll,-2");
+        assert_eq!(resolve_fallback_icon_with("custom", &generic), None);
+
+        // 8. Unique-icon extensions never take the fallback
+        for ext in ["exe", "msi", "appinstaller", "lnk", "ico", "url", "cdr"] {
+            assert!(has_unique_icon(ext), "{ext} must remain a unique-icon extension");
+        }
+    }
+
+    #[test]
+    fn fallback_extracts_system_icon_at_multiple_sizes_and_forget_clears_cache() {
+        let (path, idx) = parse_default_icon("shell32.dll,3").expect("shell32.dll,3 should parse");
+        for size in [16u32, 32, 64] {
+            let bgra = crate::dock::iconload::extract_icon_file(&path, idx, icon_step(size))
+                .map(|b| fit_to(b, size))
+                .expect("system icon should extract");
+            assert!(bgra.width > 0 && bgra.height > 0 && bgra.width.max(bgra.height) <= size, "size={size}, got {}x{}", bgra.width, bgra.height);
+            assert_eq!(bgra.data.len(), (bgra.width as usize) * (bgra.height as usize) * 4);
+            assert!(bgra.data.chunks_exact(4).any(|p| p[3] > 0), "extracted icon should have visible pixels");
+        }
+
+        // Cache invalidation via forget_icon_registrations()
+        let key = "rf_test_fallback_cache_3766".to_string();
+        FALLBACK_TYPE_ICON.lock().get_or_insert_with(Default::default).insert(key.clone(), Some((path, idx)));
+        assert!(FALLBACK_TYPE_ICON.lock().as_ref().is_some_and(|m| m.contains_key(&key)));
+        forget_icon_registrations();
+        assert!(FALLBACK_TYPE_ICON.lock().is_none(), "forget_icon_registrations must clear FALLBACK_TYPE_ICON");
     }
 }
