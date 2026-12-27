@@ -351,6 +351,14 @@ enum SelfTest {
 
         // 0. the Git look-up ends at the disk's root and finds a repository from inside it (issue 429)
         check(GitRepo.repoRoot(URL(fileURLWithPath: "/")) == nil, "no repository above the root")
+        do {
+            let st = GitRepo.withSubmodulesClosed(["status", "--porcelain=v2", "--ignore-submodules=none", "--", "."])
+            check(st.first == "status" && st.filter { $0.hasPrefix("--ignore-submodules") } == ["--ignore-submodules=dirty"] && st.suffix(3) == ["--porcelain=v2", "--", "."],
+                  "a git status leaves submodules' work trees alone, whatever the caller asks (\(st))")
+            check(GitRepo.withSubmodulesClosed(["status"]) == ["status", "--ignore-submodules=dirty"]
+                  && GitRepo.withSubmodulesClosed(["fetch", "--ignore-submodules=none"]) == ["fetch", "--ignore-submodules=none"],
+                  "only git status gets the submodule rule")
+        }
         check(GitRepo.repoRoot(URL(string: "file:///../")!) == nil, "a URL above the root ends too")
         let repo = root.appendingPathComponent("repo")
         try? fm.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
