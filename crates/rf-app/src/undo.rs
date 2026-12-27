@@ -281,22 +281,42 @@ pub(crate) fn reversed(pairs: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mut App) {
-    crate::status_center::start(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move |_| {
-        let (_, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
-        anyhow::ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        Ok(true)
+    start_rename(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move || {
+        let (done, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
+        let r = if errors.is_empty() { Ok(true) } else { Err(anyhow::anyhow!(errors.join("\n"))) };
+        (crate::bulk_rename::in_folder(&dir, &done), r)
+    });
+}
+
+/// Runs the renames of an Undo or a Redo. `work` gives back the (old, new) paths of what it renamed: the tags follow those, as they
+/// followed the rename itself.
+fn start_rename(cx: &mut App, title: String, work: impl FnOnce() -> (Vec<(PathBuf, PathBuf)>, anyhow::Result<bool>) + Send + 'static) {
+    let renamed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let done = renamed.clone();
+    crate::status_center::start_with(
+        cx,
+        title,
+        move |_| {
+            let (pairs, r) = work();
+            *done.lock().unwrap() = pairs;
+            r
+        },
+        Some(Box::new(move |_, cx| crate::tags::renamed(cx, &renamed.lock().unwrap()))),
+    );
+}
+
+fn rename_one(title: &str, from: PathBuf, to: PathBuf, cx: &mut App) {
+    let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    start_rename(cx, format!("{title} {name}"), move || {
+        let r = rf_win::fileops::rename(&from, &name);
+        (if matches!(r, Ok(true)) { vec![(from, to)] } else { Vec::new() }, r)
     });
 }
 
 fn undo_op(op: UndoOp, cx: &mut App) {
     match op {
         UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Geri alınıyor: yeniden adlandırma →"), dir, reversed(&pairs), cx),
-        UndoOp::Renamed { from, to } => {
-            let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            crate::status_center::start(cx, format!("{} {name}", t!("Geri alınıyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&to, &name)
-            });
-        }
+        UndoOp::Renamed { from, to } => rename_one(t!("Geri alınıyor: yeniden adlandırma →"), to, from, cx),
         UndoOp::Created { path } => crate::status_center::delete_ex(cx, vec![path], false, DeleteHistory::Ignore),
         UndoOp::CreatedAll { paths } => crate::status_center::delete_ex(cx, paths, false, DeleteHistory::Ignore),
         UndoOp::Transferred { kind: Transfer::Copy, pairs } => {
@@ -344,12 +364,7 @@ pub fn redo(cx: &mut App) {
     let Some(op) = HISTORY.lock().begin(Replay::Redo) else { return };
     match op {
         UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Yineleniyor: yeniden adlandırma →"), dir, pairs, cx),
-        UndoOp::Renamed { from, to } => {
-            let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&from, &name)
-            });
-        }
+        UndoOp::Renamed { from, to } => rename_one(t!("Yineleniyor: yeniden adlandırma →"), from, to, cx),
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => {}
         UndoOp::Transferred { kind, pairs } => {
             // (under the names they had there: asked again, another answer would leave this record naming an item that is not there)

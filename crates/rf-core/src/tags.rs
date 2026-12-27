@@ -254,6 +254,19 @@ impl TagStore {
         }
     }
 
+    /// [`TagStore::moved`] for the items of one batch, which may take each other's names (two that swap, numbers that shift by one):
+    /// each goes to a name no item can have first, so that no two of them ever share a place and mix their tags.
+    pub fn moved_together(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        let pairs: Vec<&(PathBuf, PathBuf)> = pairs.iter().filter(|(from, _)| self.holds(from)).collect();
+        let aside = |i: usize| pairs[i].0.with_file_name(format!("\0{i}"));
+        for (i, (from, _)) in pairs.iter().enumerate() {
+            self.moved(from, &aside(i));
+        }
+        for (i, (_, to)) in pairs.iter().enumerate() {
+            self.moved(&aside(i), to);
+        }
+    }
+
     pub fn load(path: &Path) -> Self {
         let text = match crate::read_config(path) {
             Ok(t) => t,
@@ -446,6 +459,24 @@ mod tests {
         now.sort();
         assert_eq!(now, [r"C:\Jobs", r"C:\Jobs\Sub\deep.txt", r"C:\Jobs\a.txt", r"C:\Jobs\long.txt", r"C:\Workshop\b.txt"]);
         assert!(s.has(Path::new(r"C:\Jobs\a.txt"), 5) && !s.has(Path::new(r"C:\Work\a.txt"), 5));
+    }
+
+    #[test]
+    fn items_renamed_together_keep_their_own_tags() {
+        let dir = Path::new(if cfg!(windows) { r"C:\Work" } else { "/work" });
+        let pairs = |list: &[(&str, &str)]| -> Vec<(PathBuf, PathBuf)> { list.iter().map(|(from, to)| (dir.join(from), dir.join(to))).collect() };
+        let mut s = TagStore::default();
+        s.toggle(&[dir.join("1"), dir.join("a")], 1);
+        s.toggle(&[dir.join("2"), dir.join("a").join("in.txt")], 2);
+        // shifted by one, onto each other; "3" has no tag, and a folder and a file swap
+        s.moved_together(&pairs(&[("1", "2"), ("2", "3"), ("3", "4"), ("a", "b"), ("b", "a")]));
+        let tags = |s: &TagStore, name: &str| s.tags_of(&dir.join(name)).to_vec();
+        assert_eq!(["1", "2", "3", "4", "a", "b"].map(|n| tags(&s, n)), [vec![], vec![1], vec![2], vec![], vec![], vec![1]]);
+        assert_eq!(s.tags_of(&dir.join("b").join("in.txt")), [2]);
+        assert_eq!(s.items.len(), 4);
+        // and back
+        s.moved_together(&pairs(&[("2", "1"), ("3", "2"), ("4", "3"), ("b", "a"), ("a", "b")]));
+        assert_eq!(["1", "2", "3", "a"].map(|n| tags(&s, n)), [vec![1], vec![2], vec![], vec![1]]);
     }
 
     #[test]

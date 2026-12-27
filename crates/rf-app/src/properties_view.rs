@@ -1146,6 +1146,7 @@ impl PropsView {
                             v.web_shortcut = Some(Ok(shortcut));
                         }
                         if let Some((from, to)) = renamed {
+                            crate::tags::renamed(cx, &[(from.clone(), to.clone())]);
                             crate::undo::push(crate::undo::UndoOp::Renamed { from, to });
                         }
                         items_changed(window.window_handle(), &paths);

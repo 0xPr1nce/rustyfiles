@@ -279,7 +279,8 @@ impl BulkRename {
         self.applying = true;
         let work = cx.background_spawn(async move { run_plan(&dir, &pairs) });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let errors = work.await;
+            let (done, errors) = work.await;
+            let _ = cx.update(|cx| crate::tags::renamed(cx, &done));
             let _ = this.update(cx, |v, cx| {
                 v.applying = false;
                 if errors.is_empty() {
@@ -294,13 +295,20 @@ impl BulkRename {
     }
 }
 
-/// Renames the batch and records it for Ctrl+Z; returns one message per failure.
-pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec<String> {
+/// Renames the batch and records it for Ctrl+Z; returns the (old, new) paths of what was renamed, for the tags to follow, and one
+/// message per failure.
+pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> (Vec<(PathBuf, PathBuf)>, Vec<String>) {
     let (done, errors) = rename_all(dir, pairs);
+    let paths = in_folder(dir, &done);
     if !done.is_empty() {
         crate::undo::push(crate::undo::UndoOp::RenamedAll { dir: dir.to_path_buf(), pairs: done });
     }
-    errors
+    (paths, errors)
+}
+
+/// The renames of a batch in `dir` as whole paths.
+pub(crate) fn in_folder(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec<(PathBuf, PathBuf)> {
+    pairs.iter().map(|(old, new)| (dir.join(old), dir.join(new))).collect()
 }
 
 /// Executes the swap-safe plan without recording it (undo and redo of a batch run it too); returns the (old, new) pairs that were
@@ -757,9 +765,10 @@ mod tests {
         // Hold a.txt exclusively so moving a.txt -> b.txt (and tmp -> a.txt) fails;
         // rollback must restore b.txt from its temp file without replacing a.txt.
         let _lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("a.txt")).unwrap();
-        let errs = run_plan(&dir, &[("a.txt".into(), "b.txt".into()), ("b.txt".into(), "a.txt".into())]);
+        let (done, errs) = run_plan(&dir, &[("a.txt".into(), "b.txt".into()), ("b.txt".into(), "a.txt".into())]);
         drop(_lock);
         assert!(!errs.is_empty(), "locked swap must report errors");
+        assert!(done.is_empty(), "nothing got a new name: {done:?}");
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"alpha");
         assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"beta");
         let _ = std::fs::remove_dir_all(&dir);
