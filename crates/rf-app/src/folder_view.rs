@@ -8001,7 +8001,7 @@ impl FolderView {
         // (a folder's size for a card, and for a tile with the size line on)
         let card_dir_size: Option<String> = ((style == GridStyle::Cards || (style == GridStyle::Tiles && crate::settings::tile_size_line()))
             && self.entries[ei as usize].is_dir()
-            && !self.location().path().is_some_and(crate::archive_view::is_browsable_path))
+            && self.location().path().is_none_or(crate::archive_view::folder_has_size))
         .then(|| self.path_of(ei))
         .flatten()
         .and_then(|path| {
@@ -9978,7 +9978,7 @@ impl FolderView {
         if self.sort.key != SortKey::Size || !(self.folder_sizes_here(cx) || cx.global::<crate::settings::Settings>().folder_sizes_everything) {
             return;
         }
-        if self.location().path().is_some_and(crate::archive_view::is_browsable_path) {
+        if !self.location().path().is_none_or(crate::archive_view::folder_has_size) {
             return;
         }
         let dirs: Vec<PathBuf> = (0..self.entries.len()).filter(|&i| self.entries[i].is_dir()).filter_map(|i| self.path_of(i as u32)).collect();
@@ -9995,6 +9995,9 @@ impl FolderView {
 
     /// The network half of `folder_sizes_here`: false on a network drive with "folder sizes on network" off.
     fn sizes_allowed_on_this_place(&self, cx: &App) -> bool {
+        if self.location().path().is_some_and(rf_win::ftp::is_remote) {
+            return false;
+        }
         let s = cx.global::<crate::settings::Settings>();
         if s.folder_sizes_on_network {
             return true;
@@ -10048,6 +10051,9 @@ impl FolderView {
     /// The command bar's button: every folder listed is measured, as its own "Calculate size" link would (again, when it had
     /// been).
     pub(crate) fn measure_all_folders(&mut self, cx: &mut Context<Self>) {
+        if self.location().path().is_some_and(rf_win::ftp::is_remote) {
+            return;
+        }
         let dirs: Vec<PathBuf> = (0..self.entries.len()).filter(|&i| self.entries[i].is_dir()).filter_map(|i| self.path_of(i as u32)).collect();
         for dir in dirs {
             self.measure_by_hand(dir, cx);
@@ -12072,8 +12078,7 @@ impl FolderView {
         let a11y = window.is_a11y_active();
         // (with the style "column" the age has a column of its own and the rows stay plain)
         let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
-        // folders inside an archive have no size of their own to measure
-        let measurable = !self.location().path().is_some_and(crate::archive_view::is_browsable_path);
+        let measurable = self.location().path().is_none_or(crate::archive_view::folder_has_size);
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
         let on_disk = prefs.folder_size_on_disk;
         let vis = self.visible_cols(cx);

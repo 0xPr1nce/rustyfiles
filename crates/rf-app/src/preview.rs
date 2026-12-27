@@ -1389,7 +1389,7 @@ impl Preview {
     fn property_rows(&self, path: &Path, e: &Entry, cx: &App) -> Vec<(&'static str, String)> {
         // (on request and not asked for yet: no size line, the button below asks for it)
         let waits = cx.global::<crate::settings::Settings>().preview_folder_size_on_request && self.folder_size.as_ref().is_none_or(|(fp, _)| fp != path);
-        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !waits {
+        let folder_size = if e.is_dir() && crate::archive_view::folder_has_size(path) && !waits {
             let on_disk = cx.global::<crate::settings::Settings>().folder_size_on_disk;
             Some(match &self.folder_size {
                 Some((fp, Some(fs))) if fp == path => {
@@ -1597,7 +1597,7 @@ impl Preview {
             // a folder inside an archive has no size on disk to walk; with "on request" set, it waits for the pane's button
             // (discussion 1127: a big folder or a share was walked just by being selected)
             let on_request = cx.global::<crate::settings::Settings>().preview_folder_size_on_request;
-            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !on_request {
+            if e.is_dir() && crate::archive_view::folder_has_size(path) && !on_request {
                 self.start_folder_size(path.clone(), cx);
             }
         }
@@ -1728,7 +1728,7 @@ pub(crate) fn item_property_rows(
 ) -> Vec<(&'static str, String)> {
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut rows: Vec<(&'static str, String)> = vec![(t!("Tür"), icons::type_label(e).to_string())];
-    if e.is_dir() && !crate::archive_view::is_browsable_path(path) {
+    if e.is_dir() && crate::archive_view::folder_has_size(path) {
         if let Some(size) = folder_size {
             rows.push((t!("Boyut"), size));
         }
@@ -2166,7 +2166,7 @@ impl Preview {
         let hash_section: Option<AnyElement> = if e.is_dir() {
             // a folder's size on request (discussion 1127): the button until it is asked for
             let asked = self.folder_size.as_ref().is_some_and(|(fp, _)| *fp == path);
-            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path)).then(|| {
+            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && crate::archive_view::folder_has_size(&path)).then(|| {
                 let path2 = path.clone();
                 div()
                     .id("folder-size-btn")

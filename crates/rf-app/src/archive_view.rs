@@ -577,6 +577,12 @@ pub fn is_browsable_path(p: &Path) -> bool {
     p.ancestors().any(is_browsable)
 }
 
+/// Whether the folder at `p` can be measured by walking it: not a folder inside an archive, and not one on an FTP or SFTP server,
+/// which Windows' file calls cannot reach (its "Calculate size" link came back at every click, Discord, 2026-12-27).
+pub fn folder_has_size(p: &Path) -> bool {
+    !rf_win::ftp::is_remote(p) && !is_browsable_path(p)
+}
+
 /// [`is_browsable_path`] from the names alone: it never opens a file.
 pub fn is_browsable_path_by_name(p: &Path) -> bool {
     p.ancestors().any(is_browsable_by_name)
@@ -1433,6 +1439,17 @@ fn names(paths: &[PathBuf]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folders_on_a_server_and_in_an_archive_are_not_measured() {
+        use std::path::Path;
+        for none in ["ftp://192.0.2.1:6969/DCIM", "sftp://host/home", r"C:\x\a.zip\docs"] {
+            assert!(!super::folder_has_size(Path::new(none)), "{none}");
+        }
+        for some in [r"C:\x\docs", r"\\nas\share\docs"] {
+            assert!(super::folder_has_size(Path::new(some)), "{some}");
+        }
+    }
+
     use super::*;
 
     #[test]
