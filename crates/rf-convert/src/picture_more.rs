@@ -79,7 +79,7 @@ pub(crate) fn ico(w: u32, h: u32, rgba: &[u8], cap: Option<u32>) -> anyhow::Resu
     let mut frames = Vec::new();
     for s in ico_sizes(w.max(h), cap) {
         let (fw, fh) = fitted(w, h, s);
-        let small = if (fw, fh) == (w, h) { src.clone() } else { image::imageops::resize(&src, fw, fh, image::imageops::FilterType::Lanczos3) };
+        let small = if (fw, fh) == (w, h) { src.clone() } else { crate::resized(&src, fw, fh, image::imageops::FilterType::Lanczos3) };
         let mut canvas = image::RgbaImage::new(s, s);
         image::imageops::replace(&mut canvas, &small, i64::from((s - fw) / 2), i64::from((s - fh) / 2));
         frames.push(IcoFrame::as_png(canvas.as_raw(), s, s, ExtendedColorType::Rgba8)?);
@@ -102,7 +102,7 @@ fn fit_frames(frames: &[Frame], max: Option<u32>) -> anyhow::Result<(u32, u32, V
             f.rgba.clone()
         } else {
             let img = image::RgbaImage::from_raw(w, h, f.rgba.clone()).context("a frame's data does not fit its size")?;
-            image::imageops::resize(&img, nw, nh, image::imageops::FilterType::CatmullRom).into_raw()
+            crate::resized(&img, nw, nh, image::imageops::FilterType::CatmullRom).into_raw()
         };
         out.push(Frame { width: nw, height: nh, rgba, delay_ms: f.delay_ms });
     }
