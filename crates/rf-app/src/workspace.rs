@@ -9578,7 +9578,7 @@ impl Workspace {
         let filter_on = self.filter_bar;
         let can_filter = filter_button_enabled(filter_on, tab.location());
         let cloud = tab.location().cloud_address().is_some() && !tab.loading && tab.error.is_none();
-        // the shares of a server are not renamed, cut or deleted (`status_center::has_root`)
+        // the shares of a server are not renamed, cut or deleted (`status_center::has_root`), and nothing is made or pasted beside them
         let shares = tab.location().path().is_some_and(|p| rf_win::network::server_root(p).is_some());
         let renamable_sel = has_sel && !in_shell && !shares || cloud && sel == 1;
         let transfer_sel = has_sel || cloud && sel > 0;
@@ -9586,7 +9586,7 @@ impl Workspace {
         let paste_ok = if cloud {
             crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
         } else {
-            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste()
+            !shares && (in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste())
         };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
@@ -9748,10 +9748,10 @@ impl Workspace {
                 }
                 "new" => on("new").then(|| {
                     let label = if windows_theme { crate::i18n::tx("Yeni", "New") } else { crate::i18n::t("Yeni") };
-                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder || cloud, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
+                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder && !shares || cloud, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
                 }),
                 "newfolder" => extra("newfolder").then(|| {
-                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder || cloud, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
+                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder && !shares || cloud, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
                 }),
                 "cut" => on("cut").then(|| {
                     cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", movable_sel, look("cut"), cx, |this, w, cx| {
