@@ -4163,9 +4163,8 @@ pub mod listing {
         let is_dir = meta.is_dir();
         let kind = if is_dir { EntryKind::Dir } else { EntryKind::File };
         let to_ms = |t: std::io::Result<std::time::SystemTime>| -> i64 {
-            t.ok()
-                .and_then(|s| s.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64)
+            // (a time before 1970 is a negative one: 0 says there is none)
+            t.map_or(0, |s| s.duration_since(UNIX_EPOCH).map_or_else(|e| -(e.duration().as_millis() as i64), |d| d.as_millis() as i64))
         };
         let mut attrs = 0u32;
         if is_dir { attrs |= rf_core::entry::attrs::DIRECTORY; }
@@ -4239,6 +4238,17 @@ pub mod listing {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(map_err(e)),
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_file_from_before_1970_has_its_date() {
+        let path = std::env::temp_dir().join(format!("rf-listing-old-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(UNIX_EPOCH - std::time::Duration::from_millis(86_400_000)).unwrap();
+        let entry = entry_from("old", &file.metadata().unwrap(), false);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(entry.modified_ms, -86_400_000);
     }
 }
 
