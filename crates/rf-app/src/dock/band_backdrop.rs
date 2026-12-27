@@ -42,8 +42,11 @@ pub(super) struct MonInput {
     pub wanted: bool,
     /// A full-screen app is currently in front on this monitor (islands hide immediately, so the backdrop hides in lockstep).
     pub fullscreen: bool,
-    /// Auto hide has tucked this dock away. The bar hides with it at once and stands again when the dock comes up.
+    /// Auto hide has tucked this dock away: the bar is hidden, and stands again whole when the dock comes up. (A bar that always stands
+    /// slides with its islands, `host::slide_tuck`: for it this is set when the slide is over.)
     pub tucked: bool,
+    /// The dock is under way, going or coming.
+    pub sliding: bool,
     /// Full monitor rectangle (device px) used for a one-shot full-screen check when starting a retract.
     pub monitor_rect: Rect,
     pub read_pending: bool,
@@ -94,7 +97,7 @@ struct MonAnim {
     /// Symmetric retract-end handoff for `MergeBar`: keeps the backdrop alive behind `middle_hwnd` after unclipping/unmerging it until
     /// the middle island presents its restored frame, preventing a split-second Dock disappearance (issue 1065).
     disarming: Option<DisarmState>,
-    /// The bar was put away at once for a fullscreen program. When that program leaves and the bar is wanted it stands
+    /// The bar was put away at once for a fullscreen program or by auto hide. When the dock is back and the bar is wanted it stands
     /// whole again at once instead of merging back while the islands already show (issue 2916).
     fullscreen_hidden: bool,
     last: MonInput,
@@ -225,7 +228,7 @@ fn hide_immediately(entry: &mut MonAnim, inp: MonInput) {
     entry.dur_ms = 0;
     entry.arming_since = None;
     entry.disarming = None;
-    entry.fullscreen_hidden = inp.fullscreen;
+    entry.fullscreen_hidden = inp.fullscreen || inp.tucked;
     entry.last = MonInput { style: next_style, ..inp };
 }
 
@@ -510,7 +513,7 @@ pub(super) fn refresh(cx: &mut App) {
             let inp = m.last;
             // (the one Dock needs its islands' rectangle: without one there is nowhere to put the pill, so nothing is drawn)
             let visible = m.is_active() && inp.behind_hwnd != 0 && (!inp.unified || inp.pill.is_some());
-            if visible && m.progress >= 0.999 && !m.is_animating() && !inp.unified {
+            if visible && m.progress >= 0.999 && !m.is_animating() && !inp.unified && !inp.sliding {
                 snow.push(super::snow_strip::Want { mon: m.mon, band: inp.band, dark: inp.dark, behind: inp.behind_hwnd });
             }
             if !visible {
@@ -854,6 +857,7 @@ mod tests {
             wanted,
             fullscreen,
             tucked: false,
+            sliding: false,
             monitor_rect: Rect::new(0, 0, 2560, 1440),
             read_pending: false,
             style,

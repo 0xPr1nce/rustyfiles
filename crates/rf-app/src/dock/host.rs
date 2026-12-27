@@ -260,6 +260,12 @@ impl Prefs {
         self.reserve && self.backdrop_always && !self.hide_maximized && !self.theme_solid && self.maximized_backdrop == crate::settings::DockMaximizedBackdrop::MergeBar
     }
 
+    /// The bar always stands behind the islands while the dock is up, in any of its looks: then it slides away and up with them. (A bar
+    /// that is there for a maximised window only still goes as the slide begins.)
+    fn bar_slides(&self) -> bool {
+        self.reserve && !self.unified && self.backdrop_always && !self.hide_maximized && self.maximized_backdrop != crate::settings::DockMaximizedBackdrop::Off
+    }
+
     /// The space between the left island and the apps as the layout takes it, in dock units, for a dock of `unit` device px per unit
     /// whose side islands have `side_unit`. It is the chosen one, but "Touching" (0) in the One bar is less than nothing (issue
     /// 3158): the bar is one piece of glass there, and with the two parts' glass merely meeting, the padding each keeps at that seam
@@ -738,6 +744,17 @@ pub fn visible_glass_rect(kind: Kind, cx: &App) -> Option<Rect> {
 
 fn shift_rect(r: Rect, d: (i32, i32)) -> Rect {
     Rect::new(r.left + d.0, r.top + d.1, r.right + d.0, r.bottom + d.1)
+}
+
+/// How far the one bar goes with a slide at `offset`: never away from the screen's edge. The islands rise a little before they go; the
+/// bar would leave a gap under it. Pure.
+fn bar_offset(edge: DockEdge, (dx, dy): (i32, i32)) -> (i32, i32) {
+    match edge {
+        DockEdge::Bottom => (0, dy.max(0)),
+        DockEdge::Top => (0, dy.min(0)),
+        DockEdge::Right => (dx.max(0), 0),
+        DockEdge::Left => (dx.min(0), 0),
+    }
 }
 
 /// True when One island is active in solid/plain mode (painted natively by GPUI with square touching inner seam).
@@ -1598,6 +1615,7 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
     let dark = app_pal.as_ref().map_or(sys_dark, |p| p.dark);
     let solid_theme = app_pal.as_ref().map(super::look::solid_bar_rgb);
     let edge = host.prefs.position;
+    let bar_slides = host.prefs.bar_slides();
     let glass_avail = crate::settings::glass_available();
     let use_glass = match style {
         rf_win::dock::band_backdrop::Style::MergeBar => !plain && glass_avail,
@@ -1618,11 +1636,13 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             let maximized = (!always || hide_maximized) && super::thin::is_maximized_on(d.id, cx);
             // (the switch hides the bar for a MAXIMISED window, not for one merely snapped to the band)
             let stands = if hide_maximized { super::thin::is_zoomed_on(d.id, cx) } else { maximized };
+            // (the bar that slides with its islands is up until they are away)
+            let tucked = d.tucked && !(bar_slides && d.sliding);
             let wanted = if unified {
                 // one Dock is a look at rest too: it stands while the dock is up (and while sliding out) and hides with it
                 rf_win::dock::band_backdrop::wanted_unified(d.fullscreen, d.tucked && !d.sliding)
             } else {
-                rf_win::dock::band_backdrop::wanted(host.prefs.reserve, d.fullscreen, d.tucked, stands, always, hide_maximized)
+                rf_win::dock::band_backdrop::wanted(host.prefs.reserve, d.fullscreen, tucked, stands, always, hide_maximized)
             };
             let rest_side = |kind: Kind| {
                 let g = d.geo?.glass(kind);
@@ -1653,6 +1673,11 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             let left_win = d.placed_of(Kind::Left).and(d.geo).map(|g| g.placement(Kind::Left).window);
             let middle_win = d.geo.map(|g| g.placement(Kind::Middle).window);
             let right_win = d.geo.map(|g| g.placement(Kind::Right).window);
+            // A bar under way is where the slide has it, and so are the islands whose glass it takes over.
+            let by = if bar_slides && d.sliding { bar_offset(edge, d.slide_offset) } else { (0, 0) };
+            let moved = |r: Rect| shift_rect(r, by);
+            let (band, left_glass, middle_glass, right_glass) = (moved(band), left_glass.map(moved), middle_glass.map(moved), right_glass.map(moved));
+            let (left_win, middle_win, right_win) = (left_win.map(moved), middle_win.map(moved), right_win.map(moved));
             let radius_px = super::backdrop::radius_px(unit);
             let effective_dark = if app_pal.is_none() && use_glass && style == rf_win::dock::band_backdrop::Style::MergeBar {
                 d.placed_of(Kind::Middle).map_or(dark, |p| p.glass.borrow().dark())
@@ -1663,7 +1688,8 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
                 mon: d.id,
                 wanted,
                 fullscreen: d.fullscreen,
-                tucked: d.tucked,
+                tucked,
+                sliding: d.sliding,
                 monitor_rect: area,
                 read_pending,
                 style,
@@ -2718,7 +2744,8 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     let active = cx.try_global::<Host>().map(|h| h.active_dock().id);
     let Some(host) = host_mut(cx) else { return };
     let edge = host.prefs.position;
-    let unified = host.prefs.unified;
+    // (the islands on one bar go as one block too: they would slide out of the bar one after the other)
+    let unified = host.prefs.unified || host.prefs.bar_slides();
     let screen = host.dock(mon).map(|d| host.area_of(d).map_or(d.monitor.rect, |(m, _)| m.rect));
     let wins = host.dock(mon).map(island_windows).unwrap_or_default();
     // Past this monitor's edge may be another monitor's screen: there the islands would stand on the neighbour for the
@@ -2767,7 +2794,13 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     }
     // (the islands leave their places: the gaps between them go until the slide is over)
     super::gaps::refresh(cx);
-    // The one bar follows the dock. It goes as the dock tucks away and stands again as the dock comes up.
+    // (where the bar stands at rest, for the frames of the slide)
+    let bar_rest = backdrop_inputs(cx).and_then(|all| all.into_iter().find(|i| i.mon == mon)).filter(|i| !i.unified).map(|i| {
+        let by = host_mut(cx).and_then(|h| h.dock(mon).map(|d| bar_offset(edge, d.slide_offset))).unwrap_or((0, 0));
+        (i.band.left - by.0, i.band.top - by.1)
+    });
+    // The one bar follows the dock: one that always stands slides with it, another goes as the dock tucks away and stands again as the
+    // dock comes up.
     super::band_backdrop::refresh(cx);
     // (the minimize targets follow the dock's away state at once, slide or no slide (issue 2759))
     let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
@@ -2796,8 +2829,9 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
             let t = began.elapsed().as_secs_f32() * speed;
             let going = cx.update(|cx| {
                 let Some(host) = host_mut(cx) else { return false };
-                let unified_now = host.prefs.unified;
-                let use_glass_pill = unified_now && !host.prefs.effective_plain() && crate::settings::glass_available();
+                let bar_now = host.prefs.bar_slides();
+                let unified_now = host.prefs.unified || bar_now;
+                let use_glass_pill = host.prefs.unified && !host.prefs.effective_plain() && crate::settings::glass_available();
                 let Some(dock) = host.dock_mut(mon) else { return false };
                 if dock.slide_gen != this_slide {
                     return false;
@@ -2835,11 +2869,19 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
                     let mid_g = dock.live_middle_glass.or_else(|| dock.geo.map(|g| g.glass(Kind::Middle)));
                     rf_win::dock::band_backdrop::union_rects(&[mid_g, right_g].into_iter().flatten().collect::<Vec<_>>())
                         .map(|r| (r.left + dx, r.top + dy))
+                } else if bar_now && !done {
+                    let p = each.first().map_or(0.0, |(_, p)| *p);
+                    dock.slide_offset = slide_offset(edge, screen, &wins, p);
+                    None
                 } else {
                     dock.slide_offset = (0, 0);
                     None
                 };
                 dock.slide_each = each;
+                let bar_pos = bar_rest.filter(|_| bar_now && !done).map(|(x, y)| {
+                    let by = bar_offset(edge, dock.slide_offset);
+                    (x + by.0, y + by.1)
+                });
                 on_message_loop(cx, move || {
                     for (h, r, moved) in to {
                         if done && down {
@@ -2850,14 +2892,14 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
                             island::place(h, moved);
                         }
                     }
-                    if let Some((px, py)) = pill_pos {
+                    if let Some((px, py)) = pill_pos.or(bar_pos) {
                         rf_win::dock::band_backdrop::move_monitor_pos(mon.0, px, py);
                     }
                 });
                 if done {
                     super::corners::refresh(cx);
                     super::gaps::refresh(cx);
-                    if use_glass_pill {
+                    if use_glass_pill || bar_now {
                         super::band_backdrop::refresh(cx);
                     }
                 }
@@ -4065,6 +4107,31 @@ mod tests {
     use super::DockEdge;
 
     /// A dock hides for a full-screen program, except in the moment after it was brought up over one for the Start panel.
+    #[test]
+    fn the_bar_never_leaves_the_screens_edge_while_it_slides() {
+        use super::bar_offset;
+        assert_eq!(bar_offset(DockEdge::Bottom, (0, 40)), (0, 40));
+        assert_eq!(bar_offset(DockEdge::Bottom, (0, -4)), (0, 0), "the islands' rise leaves no gap under the bar");
+        assert_eq!(bar_offset(DockEdge::Top, (0, 4)), (0, 0));
+        assert_eq!(bar_offset(DockEdge::Top, (0, -40)), (0, -40));
+        assert_eq!(bar_offset(DockEdge::Right, (-4, 0)), (0, 0));
+        assert_eq!(bar_offset(DockEdge::Left, (-40, 0)), (-40, 0));
+    }
+
+    #[test]
+    fn a_bar_that_always_stands_slides_and_one_for_a_maximised_window_goes() {
+        let of = |f: fn(&mut Settings)| {
+            let mut s = Settings { dock_reserve: true, ..Default::default() };
+            s.set_dock_backdrop_always(true);
+            f(&mut s);
+            Prefs::of(&s).bar_slides()
+        };
+        assert!(of(|_| ()));
+        assert!(!of(|s| s.dock_backdrop_always = false));
+        assert!(!of(|s| s.dock_reserve = false));
+        assert!(!of(|s| s.dock_maximized_backdrop = crate::settings::DockMaximizedBackdrop::Off));
+    }
+
     #[test]
     fn a_dock_brought_up_for_start_stays_up_for_its_moment() {
         use std::time::{Duration, Instant};
