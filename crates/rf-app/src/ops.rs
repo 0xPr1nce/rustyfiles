@@ -3030,16 +3030,20 @@ fn short_name(target: &std::path::Path, is_dir: bool) -> Option<String> {
     name.map(|n| n.to_string_lossy().into_owned())
 }
 
+/// What a shortcut's file name ends in. On Linux a shortcut is a symbolic link: it has no ending of its own, and with ".lnk" at its end
+/// other programs took it for a Windows shortcut (Discord, 2026-12-28).
+pub(crate) const SHORTCUT_END: &str = if cfg!(target_os = "linux") { "" } else { ".lnk" };
+
 /// Makes a shortcut (.lnk) in `dir` to each of `paths`, never over an existing file ("x.lnk", "x (2).lnk", …), and records them for
 /// Ctrl+Z. Blocks (the shell, the disk): worker thread only.
 pub(crate) fn make_shortcuts(paths: &[std::path::PathBuf], dir: &std::path::Path) {
     let mut made = Vec::new();
     for p in paths {
         let stem = short_shortcut_name(p).or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| t!("Kısayol").into());
-        let mut link = dir.join(format!("{stem}.lnk"));
+        let mut link = dir.join(format!("{stem}{SHORTCUT_END}"));
         let mut n = 2;
         while link.exists() {
-            link = dir.join(format!("{stem} ({n}).lnk"));
+            link = dir.join(format!("{stem} ({n}){SHORTCUT_END}"));
             n += 1;
         }
         match rf_win::shortcut::create(&link, p) {

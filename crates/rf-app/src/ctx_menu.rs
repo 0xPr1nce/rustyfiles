@@ -2533,14 +2533,15 @@ pub(crate) fn open_terminal_on_click(d: PathBuf, m: &Modifiers) {
 fn create_shortcuts(items: Vec<PathBuf>) {
     std::thread::spawn(move || {
         rf_win::shell::ensure_com();
+        let end = crate::ops::SHORTCUT_END;
         let mut made = Vec::new();
         for target in items {
             let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { continue };
             let base = crate::ops::short_shortcut_name(&target).unwrap_or_else(|| format!("{} - {}", name.to_string_lossy(), t!("Kısayol")));
-            let mut link = parent.join(format!("{base}.lnk"));
+            let mut link = parent.join(format!("{base}{end}"));
             let mut n = 2;
             while link.exists() {
-                link = parent.join(format!("{base} ({n}).lnk"));
+                link = parent.join(format!("{base} ({n}){end}"));
                 n += 1;
             }
             match rf_win::shortcut::create(&link, &target) {
