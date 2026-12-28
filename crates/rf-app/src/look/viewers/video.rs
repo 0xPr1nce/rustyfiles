@@ -212,8 +212,33 @@ impl Viewer for VideoViewer {
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
+    fn menu_reaches(&mut self, bottom: Pixels, cx: &mut App) {
+        if let Some(v) = &self.view {
+            v.update(cx, |v, _| v.menu_bottom = bottom);
+        }
+    }
     fn cleanup(&mut self) {
         self.view = None;
+    }
+}
+
+/// The rectangle of the video's own window while a menu reaches down to `menu` (all in screen pixels): it starts below the menu,
+/// which it would cover otherwise. The picture gets smaller for that long and plays on.
+fn below_menu(mut rect: [i32; 4], menu: i32) -> [i32; 4] {
+    rect[1] = rect[1].max(menu).min(rect[3] - 1);
+    rect
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::below_menu;
+
+    #[test]
+    fn the_videos_own_window_makes_room_for_the_menu() {
+        let rect = [100, 40, 500, 300];
+        assert_eq!(below_menu(rect, 150), [100, 150, 500, 300]);
+        assert_eq!(below_menu(rect, 30), rect, "the menu ends above the picture");
+        assert_eq!(below_menu(rect, 400), [100, 299, 500, 300], "a window lower than its menu");
     }
 }
 
@@ -335,6 +360,8 @@ pub struct MediaView {
     /// Where this view is in the window (below the title bar when that is not an overlay): the
     /// video's own window goes inside it, never over the title bar.
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How far down the window its open "More" menu reaches, 0 when it is closed ([`Viewer::menu_reaches`]).
+    menu_bottom: Pixels,
     meta: Vec<(&'static str, String)>,
     cover: Option<Arc<RenderImage>>,
     /// The track's loudness along its length (0..1, [`WAVE_BARS`] of them): the music view's timeline. Empty until read (or for a
@@ -412,6 +439,7 @@ impl MediaView {
             rd_fallback: None,
             rd_opening: false,
             rd_rect: None,
+            menu_bottom: px(0.),
             rd_state: None,
             want_fullscreen: false,
             scrub: None,
@@ -1090,6 +1118,12 @@ impl Render for MediaView {
             ((wx + (aw + dw) / 2.0) * scale) as i32,
             ((wy + (ah - 48.0 + dh.min(ah - 48.0)) / 2.0) * scale) as i32,
         ];
+        let rect = if self.menu_bottom > px(0.) {
+            // (and a little more, for the menu's shadow)
+            below_menu(rect, ((f32::from(window.bounds().origin.y) + f32::from(self.menu_bottom) + 6.0) * scale) as i32)
+        } else {
+            rect
+        };
         let area = self.area.clone();
         root = root.child(
             canvas(
