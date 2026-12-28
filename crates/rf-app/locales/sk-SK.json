@@ -4453,5 +4453,6 @@
  "20b130ea": "Sám sa už neskúša znova: skúša to iba Obnoviť.",
  "e88644e8": "Toto je prenosná kópia: ak sa jej priečinok presunie alebo vymaže, Windows už nemôžu otvárať priečinky.",
  "9f9fc8aa": "Nepripojené",
- "6342af7a": "Cestu so bodkočiarkou v názve nemožno odoslať do Windows Terminal."
+ "6342af7a": "Cestu so bodkočiarkou v názve nemožno odoslať do Windows Terminal.",
+ "f2fbe7d5": "Windows to s položkou „{name}“ nedokáže: názov, ktorý sa končí bodkou alebo medzerou alebo je názvom zariadenia, vedie k inej položke. Najprv ju premenujte."
 }

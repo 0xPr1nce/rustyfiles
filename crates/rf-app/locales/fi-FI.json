@@ -4453,5 +4453,6 @@
  "20b130ea": "Sitä ei yritetä uudelleen itsestään: vain Päivitä yrittää uudelleen.",
  "e88644e8": "Tämä on siirrettävä kopio: jos sen kansio siirretään tai poistetaan, Windows ei voi enää avata kansioita.",
  "9f9fc8aa": "Ei liitetty",
- "6342af7a": "Polkua, jonka nimessä on puolipiste, ei voi antaa Windowsin Terminalille."
+ "6342af7a": "Polkua, jonka nimessä on puolipiste, ei voi antaa Windowsin Terminalille.",
+ "f2fbe7d5": "Windows ei voi tehdä tätä kohteelle \"{name}\": nimi, joka päättyy pisteeseen tai välilyöntiin tai on laitteen nimi, johtaa toiseen kohteeseen. Nimeä se ensin uudelleen."
 }

@@ -4453,5 +4453,6 @@
  "20b130ea": "Sám se už nezkouší znovu: zkusí to jen Obnovit.",
  "e88644e8": "Toto je přenosná kopie: pokud se její složka přesune nebo smaže, Windows už nemohou otevírat složky.",
  "9f9fc8aa": "Nepřipojeno",
- "6342af7a": "Cestu se středníkem v názvu nelze předat Windows Terminálu."
+ "6342af7a": "Cestu se středníkem v názvu nelze předat Windows Terminálu.",
+ "f2fbe7d5": "Windows to s položkou „{name}“ nedokáže: název, který končí tečkou nebo mezerou nebo je názvem zařízení, vede k jiné položce. Nejprve ji přejmenujte."
 }

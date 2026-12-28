@@ -4453,5 +4453,6 @@
  "20b130ea": "Nie jest już ponawiane samo: ponawia tylko Odśwież.",
  "e88644e8": "To kopia przenośna: jeśli jej folder zostanie przeniesiony lub usunięty, Windows nie może już otwierać folderów.",
  "9f9fc8aa": "Nie podłączono",
- "6342af7a": "Ścieżki ze średnikiem w nazwie nie można przekazać do Terminala Windows."
+ "6342af7a": "Ścieżki ze średnikiem w nazwie nie można przekazać do Terminala Windows.",
+ "f2fbe7d5": "System Windows nie może tego zrobić z „{name}”: nazwa zakończona kropką lub spacją albo będąca nazwą urządzenia prowadzi do innego elementu. Najpierw zmień nazwę."
 }

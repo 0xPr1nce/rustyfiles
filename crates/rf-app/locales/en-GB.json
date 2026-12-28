@@ -4453,5 +4453,6 @@
  "20b130ea": "It is no longer tried again by itself: only Refresh tries again.",
  "e88644e8": "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders.",
  "9f9fc8aa": "Not mounted",
- "6342af7a": "A path with a semicolon in its name cannot be passed to Windows Terminal."
+ "6342af7a": "A path with a semicolon in its name cannot be passed to Windows Terminal.",
+ "f2fbe7d5": "Windows cannot do this with \"{name}\": a name that ends with a full stop or a space, or is the name of a device, leads it to another item. Rename it first."
 }

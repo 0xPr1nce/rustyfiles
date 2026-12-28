@@ -4453,5 +4453,6 @@
  "20b130ea": "Sẽ không tự thử lại nữa: chỉ Làm mới thử lại.",
  "e88644e8": "Đây là bản portable: nếu thư mục của nó bị di chuyển hoặc xóa, Windows không còn mở được thư mục.",
  "9f9fc8aa": "Chưa gắn",
- "6342af7a": "Đường dẫn có dấu chấm phẩy trong tên không thể truyền cho Windows Terminal."
+ "6342af7a": "Đường dẫn có dấu chấm phẩy trong tên không thể truyền cho Windows Terminal.",
+ "f2fbe7d5": "Windows không thể làm việc này với \"{name}\": tên kết thúc bằng dấu chấm hoặc dấu cách, hoặc là tên của một thiết bị, sẽ dẫn đến một mục khác. Hãy đổi tên trước."
 }

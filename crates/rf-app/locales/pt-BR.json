@@ -4453,5 +4453,6 @@
  "20b130ea": "Não é mais tentada sozinha: só Atualizar tenta de novo.",
  "e88644e8": "Esta é uma cópia portátil: se a pasta dela for movida ou excluída, o Windows não consegue mais abrir pastas.",
  "9f9fc8aa": "Não montada",
- "6342af7a": "Um caminho com ponto e vírgula no nome não pode ser passado ao Terminal do Windows."
+ "6342af7a": "Um caminho com ponto e vírgula no nome não pode ser passado ao Terminal do Windows.",
+ "f2fbe7d5": "O Windows não consegue fazer isso com \"{name}\": um nome que termina com ponto ou espaço, ou que é o nome de um dispositivo, leva a outro item. Renomeie-o primeiro."
 }

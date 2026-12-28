@@ -27050,5 +27050,11 @@
   "key": "en:A path with a semicolon in its name cannot be passed to Windows Terminal.",
   "tr": "Adında noktalı virgül olan bir yol Windows Terminal'e verilemez.",
   "en": "A path with a semicolon in its name cannot be passed to Windows Terminal."
+ },
+ {
+  "id": "f2fbe7d5",
+  "key": "Windows cannot do this with \"{name}\": a name that ends with a dot or a space, or is the name of a device, leads it to another item. Rename it first.",
+  "tr": "Windows cannot do this with \"{name}\": a name that ends with a dot or a space, or is the name of a device, leads it to another item. Rename it first.",
+  "en": "Windows cannot do this with \"{name}\": a name that ends with a dot or a space, or is the name of a device, leads it to another item. Rename it first."
  }
 ]

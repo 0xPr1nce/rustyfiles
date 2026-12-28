@@ -4453,5 +4453,6 @@
  "20b130ea": "Den försöks inte igen av sig själv. Bara Uppdatera försöker igen.",
  "e88644e8": "Det här är en portabel kopia. Om dess mapp flyttas eller raderas kan Windows inte längre öppna mappar.",
  "9f9fc8aa": "Inte monterad",
- "6342af7a": "En sökväg med semikolon i namnet kan inte skickas till Windows Terminal."
+ "6342af7a": "En sökväg med semikolon i namnet kan inte skickas till Windows Terminal.",
+ "f2fbe7d5": "Windows kan inte göra detta med \"{name}\": ett namn som slutar med en punkt eller ett blanksteg, eller som är namnet på en enhet, leder till ett annat objekt. Byt namn på det först."
 }

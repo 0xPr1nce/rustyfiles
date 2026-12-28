@@ -4453,5 +4453,6 @@
  "20b130ea": "Daugiau nebandoma savaime: bandyti iš naujo gali tik Atnaujinti.",
  "e88644e8": "Tai nešiojamoji kopija: jei jos aplankas perkeliamas ar ištrinamas, Windows nebegali atverti aplankų.",
  "9f9fc8aa": "Neprijungta",
- "6342af7a": "Kelio su kabliataškiu pavadinime negalima perduoti Windows terminalui."
+ "6342af7a": "Kelio su kabliataškiu pavadinime negalima perduoti Windows terminalui.",
+ "f2fbe7d5": "„Windows“ negali to atlikti su „{name}“: pavadinimas, kuris baigiasi tašku arba tarpu arba yra įrenginio pavadinimas, nuveda prie kito elemento. Pirmiausia jį pervardykite."
 }

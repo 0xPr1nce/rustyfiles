@@ -4453,5 +4453,6 @@
  "20b130ea": "Il n’est plus retenté seul : seule l’actualisation le retente.",
  "e88644e8": "C’est une copie portable : si son dossier est déplacé ou supprimé, Windows ne peut plus ouvrir les dossiers.",
  "9f9fc8aa": "Non monté",
- "6342af7a": "Un chemin contenant un point-virgule ne peut pas être transmis à Windows Terminal."
+ "6342af7a": "Un chemin contenant un point-virgule ne peut pas être transmis à Windows Terminal.",
+ "f2fbe7d5": "Windows ne peut pas faire cela avec « {name} » : un nom qui se termine par un point ou une espace, ou qui est celui d'un périphérique, mène à un autre élément. Renommez-le d'abord."
 }

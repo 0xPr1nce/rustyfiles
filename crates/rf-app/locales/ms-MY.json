@@ -4453,5 +4453,6 @@
  "20b130ea": "Ia tidak dicuba semula sendiri: hanya Segar Semula mencuba lagi.",
  "e88644e8": "Ini ialah salinan mudah alih: jika foldernya dialihkan atau dipadam, Windows tidak dapat lagi membuka folder.",
  "9f9fc8aa": "Tidak dilekapkan",
- "6342af7a": "Laluan dengan koma bertitik dalam namanya tidak dapat dihantar ke Windows Terminal."
+ "6342af7a": "Laluan dengan koma bertitik dalam namanya tidak dapat dihantar ke Windows Terminal.",
+ "f2fbe7d5": "Windows tidak dapat melakukan ini dengan \"{name}\": nama yang berakhir dengan titik atau ruang, atau yang merupakan nama peranti, membawa kepada item lain. Namakan semula dahulu."
 }

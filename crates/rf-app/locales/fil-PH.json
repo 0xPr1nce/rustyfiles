@@ -4453,5 +4453,6 @@
  "20b130ea": "Hindi na ito susubukan nang kusa: tanging ang Refresh ang sumusubok muli.",
  "e88644e8": "Portable na kopya ito: kapag nailipat o nabura ang folder nito, hindi na mabubuksan ng Windows ang mga folder.",
  "9f9fc8aa": "Hindi naka-mount",
- "6342af7a": "Hindi maipapasa sa Windows Terminal ang path na may semicolon sa pangalan."
+ "6342af7a": "Hindi maipapasa sa Windows Terminal ang path na may semicolon sa pangalan.",
+ "f2fbe7d5": "Hindi ito magagawa ng Windows sa \"{name}\": ang pangalang nagtatapos sa tuldok o espasyo, o pangalan ng device, ay humahantong sa ibang item. Palitan muna ang pangalan nito."
 }

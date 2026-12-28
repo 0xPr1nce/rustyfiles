@@ -4453,5 +4453,6 @@
  "20b130ea": "Tidak dicoba lagi sendiri: hanya Segarkan yang mencoba lagi.",
  "e88644e8": "Ini salinan portabel: jika folder-nya dipindahkan atau dihapus, Windows tidak dapat lagi membuka folder.",
  "9f9fc8aa": "Tidak terpasang",
- "6342af7a": "Path dengan titik koma dalam namanya tidak dapat diteruskan ke Windows Terminal."
+ "6342af7a": "Path dengan titik koma dalam namanya tidak dapat diteruskan ke Windows Terminal.",
+ "f2fbe7d5": "Windows tidak dapat melakukan ini dengan \"{name}\": nama yang berakhir dengan titik atau spasi, atau yang merupakan nama perangkat, mengarah ke item lain. Ganti namanya terlebih dahulu."
 }

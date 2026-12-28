@@ -4453,5 +4453,6 @@
  "20b130ea": "Nuk provohet më vetë: vetëm Rifresko provon përsëri.",
  "e88644e8": "Kjo është një kopje portative: nëse dosja e saj zhvendoset ose fshihet, Windows nuk mund të hapë më dosje.",
  "9f9fc8aa": "Nuk është montuar",
- "6342af7a": "Një rrugë me pikëpresje në emër nuk mund t’i jepet Windows Terminal."
+ "6342af7a": "Një rrugë me pikëpresje në emër nuk mund t’i jepet Windows Terminal.",
+ "f2fbe7d5": "Windows nuk mund ta bëjë këtë me \"{name}\": një emër që mbaron me pikë ose hapësirë, ose që është emri i një pajisjeje, të çon te një element tjetër. Riemërtojeni së pari."
 }

@@ -4453,5 +4453,6 @@
  "20b130ea": "Magától nem próbálja újra: csak a Frissítés próbálkozik újra.",
  "e88644e8": "Ez egy hordozható példány: ha a mappáját áthelyezik vagy törlik, a Windows nem tud többé mappákat megnyitni.",
  "9f9fc8aa": "Nincs csatolva",
- "6342af7a": "Pontosvesszőt tartalmazó elérési utat nem lehet átadni a Windows Terminalnak."
+ "6342af7a": "Pontosvesszőt tartalmazó elérési utat nem lehet átadni a Windows Terminalnak.",
+ "f2fbe7d5": "A Windows ezt nem tudja megtenni a(z) „{name}” elemmel: a ponttal vagy szóközzel végződő, illetve eszköznévvel egyező név egy másik elemhez vezet. Előbb nevezze át."
 }

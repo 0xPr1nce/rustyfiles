@@ -4453,5 +4453,6 @@
  "20b130ea": "Het wordt niet meer vanzelf opnieuw geprobeerd: alleen Vernieuwen probeert het opnieuw.",
  "e88644e8": "Dit is een draagbare kopie: als de map wordt verplaatst of verwijderd, kan Windows geen mappen meer openen.",
  "9f9fc8aa": "Niet gekoppeld",
- "6342af7a": "Een pad met een puntkomma in de naam kan niet aan Windows Terminal worden doorgegeven."
+ "6342af7a": "Een pad met een puntkomma in de naam kan niet aan Windows Terminal worden doorgegeven.",
+ "f2fbe7d5": "Windows kan dit niet doen met \"{name}\": een naam die op een punt of spatie eindigt, of die de naam van een apparaat is, leidt naar een ander item. Wijzig eerst de naam."
 }

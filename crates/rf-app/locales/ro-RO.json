@@ -4453,5 +4453,6 @@
  "20b130ea": "Nu mai este încercat singur: doar Reîmprospătare încearcă din nou.",
  "e88644e8": "Aceasta este o copie portabilă: dacă dosarul ei este mutat sau șters, Windows nu mai poate deschide dosare.",
  "9f9fc8aa": "Nemontat",
- "6342af7a": "O cale cu punct și virgulă în nume nu poate fi trimisă la Windows Terminal."
+ "6342af7a": "O cale cu punct și virgulă în nume nu poate fi trimisă la Windows Terminal.",
+ "f2fbe7d5": "Windows nu poate face asta cu „{name}”: un nume care se termină cu punct sau spațiu ori care este numele unui dispozitiv duce la alt element. Redenumiți-l mai întâi."
 }

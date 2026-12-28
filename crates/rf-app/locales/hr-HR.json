@@ -4453,5 +4453,6 @@
  "20b130ea": "Sam se više ne pokušava ponovno: samo Osvježi pokušava ponovno.",
  "e88644e8": "Ovo je prijenosna kopija: ako se njezina mapa premjesti ili izbriše, Windows više ne može otvarati mape.",
  "9f9fc8aa": "Nije priključeno",
- "6342af7a": "Put s točkom sa zarezom u nazivu ne može se predati Windows Terminalu."
+ "6342af7a": "Put s točkom sa zarezom u nazivu ne može se predati Windows Terminalu.",
+ "f2fbe7d5": "Windows to ne može učiniti s „{name}”: naziv koji završava točkom ili razmakom ili je naziv uređaja vodi do druge stavke. Najprije je preimenujte."
 }

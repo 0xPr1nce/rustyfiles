@@ -4453,5 +4453,6 @@
  "20b130ea": "Non viene più riprovato da solo: solo Aggiorna riprova.",
  "e88644e8": "Questa è una copia portatile: se la sua cartella viene spostata o eliminata, Windows non può più aprire le cartelle.",
  "9f9fc8aa": "Non montata",
- "6342af7a": "Un percorso con un punto e virgola nel nome non può essere passato a Windows Terminal."
+ "6342af7a": "Un percorso con un punto e virgola nel nome non può essere passato a Windows Terminal.",
+ "f2fbe7d5": "Windows non può farlo con \"{name}\": un nome che termina con un punto o uno spazio, o che è il nome di un dispositivo, porta a un altro elemento. Rinominalo prima."
 }

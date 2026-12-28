@@ -4453,5 +4453,6 @@
  "20b130ea": "Dit word nie weer self probeer nie: slegs Verfris probeer weer.",
  "e88644e8": "Dit is 'n draagbare kopie: as die gids geskuif of uitgevee word, kan Windows nie meer gidse oopmaak nie.",
  "9f9fc8aa": "Nie gekoppel nie",
- "6342af7a": "'n Pad met 'n kommapunt in sy naam kan nie aan Windows Terminal gestuur word nie."
+ "6342af7a": "'n Pad met 'n kommapunt in sy naam kan nie aan Windows Terminal gestuur word nie.",
+ "f2fbe7d5": "Windows kan dit nie met \"{name}\" doen nie: 'n naam wat op 'n punt of 'n spasie eindig, of die naam van 'n toestel is, lei na 'n ander item. Hernoem dit eers."
 }

@@ -4453,5 +4453,6 @@
  "20b130ea": "Automātiski vairs netiek mēģināts: mēģina tikai Atsvaidzināt.",
  "e88644e8": "Šī ir pārnēsājama kopija: ja tās mape tiek pārvietota vai dzēsta, Windows vairs nevar atvērt mapes.",
  "9f9fc8aa": "Nav piestiprināts",
- "6342af7a": "Ceļu ar semikolu nosaukumā nevar nodot Windows Terminal."
+ "6342af7a": "Ceļu ar semikolu nosaukumā nevar nodot Windows Terminal.",
+ "f2fbe7d5": "Windows to nevar izdarīt ar “{name}”: nosaukums, kas beidzas ar punktu vai atstarpi vai ir ierīces nosaukums, ved pie cita vienuma. Vispirms to pārdēvējiet."
 }

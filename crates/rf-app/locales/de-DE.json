@@ -4453,5 +4453,6 @@
  "20b130ea": "Es wird nicht mehr von selbst erneut versucht: Nur Aktualisieren versucht es erneut.",
  "e88644e8": "Dies ist eine portable Kopie: Wird ihr Ordner verschoben oder gelöscht, kann Windows keine Ordner mehr öffnen.",
  "9f9fc8aa": "Nicht eingebunden",
- "6342af7a": "Ein Pfad mit einem Semikolon im Namen kann nicht an das Windows-Terminal übergeben werden."
+ "6342af7a": "Ein Pfad mit einem Semikolon im Namen kann nicht an das Windows-Terminal übergeben werden.",
+ "f2fbe7d5": "Windows kann das mit „{name}“ nicht tun: Ein Name, der mit einem Punkt oder Leerzeichen endet oder der Name eines Geräts ist, führt zu einem anderen Element. Benennen Sie es zuerst um."
 }

@@ -4453,5 +4453,6 @@
  "20b130ea": "Det forsøkes ikke igjen av seg selv: bare Oppdater prøver igjen.",
  "e88644e8": "Dette er en bærbar kopi: hvis mappen flyttes eller slettes, kan Windows ikke åpne mapper lenger.",
  "9f9fc8aa": "Ikke montert",
- "6342af7a": "En bane med semikolon i navnet kan ikke sendes til Windows Terminal."
+ "6342af7a": "En bane med semikolon i navnet kan ikke sendes til Windows Terminal.",
+ "f2fbe7d5": "Windows kan ikke gjøre dette med «{name}»: et navn som slutter med et punktum eller et mellomrom, eller som er navnet på en enhet, fører til et annet element. Gi det nytt navn først."
 }

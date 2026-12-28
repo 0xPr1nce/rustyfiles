@@ -4453,5 +4453,6 @@
  "20b130ea": "Ja no es torna a provar sol: només ho fa Actualitza.",
  "e88644e8": "Això és una còpia portable: si la seva carpeta es mou o se suprimeix, Windows ja no pot obrir carpetes.",
  "9f9fc8aa": "No muntat",
- "6342af7a": "Un camí amb un punt i coma al nom no es pot passar a Terminal de Windows."
+ "6342af7a": "Un camí amb un punt i coma al nom no es pot passar a Terminal de Windows.",
+ "f2fbe7d5": "El Windows no pot fer això amb \"{name}\": un nom que acaba en punt o espai, o que és el nom d'un dispositiu, porta a un altre element. Canvieu-li el nom primer."
 }

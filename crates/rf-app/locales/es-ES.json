@@ -4453,5 +4453,6 @@
  "20b130ea": "Ya no se vuelve a intentar sola: solo Actualizar lo intenta de nuevo.",
  "e88644e8": "Es una copia portátil: si su carpeta se mueve o se elimina, Windows ya no puede abrir carpetas.",
  "9f9fc8aa": "No montada",
- "6342af7a": "Una ruta con punto y coma en su nombre no se puede pasar a Windows Terminal."
+ "6342af7a": "Una ruta con punto y coma en su nombre no se puede pasar a Windows Terminal.",
+ "f2fbe7d5": "Windows no puede hacer esto con «{name}»: un nombre que termina en punto o espacio, o que es el nombre de un dispositivo, lleva a otro elemento. Cámbiele el nombre primero."
 }
