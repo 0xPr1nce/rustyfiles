@@ -761,7 +761,7 @@ mod dropbox_tests {
 }
 
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
-fn load_cloud_and_wsl() -> Vec<Pinned> {
+pub(crate) fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
     let mut add = |title: String, path: PathBuf, icon: L, shell_icon: Option<String>| {
         // (one folder written two ways is one row: issue 987, Nextcloud registers each account twice, once with a trailing
