@@ -96,6 +96,7 @@ impl Drop for Pidl {
 }
 
 pub(crate) fn parse(path: &Path) -> anyhow::Result<Pidl> {
+    crate::fileops::refuse_look_alike(path)?;
     let w = crate::wide::shell_name(path);
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
     match unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None) } {

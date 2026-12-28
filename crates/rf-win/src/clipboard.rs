@@ -212,7 +212,7 @@ fn shell_id_list(paths: &[PathBuf]) -> Option<Vec<u8>> {
     }
     unsafe {
         let mut folder: *mut ITEMIDLIST = std::ptr::null_mut();
-        let first = wide(&paths[0]);
+        let first = crate::wide::shell_name(&paths[0]);
         SHParseDisplayName(PCWSTR(first.as_ptr()), None, &mut folder, 0, None).ok()?;
         if folder.is_null() {
             return None;
@@ -231,7 +231,7 @@ fn shell_id_list(paths: &[PathBuf]) -> Option<Vec<u8>> {
             return None;
         }
         for p in paths {
-            let w = wide(p);
+            let w = crate::wide::shell_name(p);
             let mut item: *mut ITEMIDLIST = std::ptr::null_mut();
             if SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut item, 0, None).is_err() || item.is_null() {
                 ok = false;

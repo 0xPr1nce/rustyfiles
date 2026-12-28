@@ -455,6 +455,7 @@ pub fn write_all(data: &IDataObject, dest: &Path, progress: &mut dyn FnMut(Progr
 
 /// [`write_all`] with what to do about names that are there already.
 pub fn write_all_with(data: &IDataObject, dest: &Path, clash: Clash, progress: &mut dyn FnMut(Progress), cancel: &AtomicBool) -> anyhow::Result<Pasted> {
+    crate::fileops::refuse_look_alike(dest)?;
     let (_, contents) = formats();
     let items = listed_result(data)?;
     let (planned, arrived) = plan_with(&items, dest, &|p| p.symlink_metadata().is_ok(), clash);
@@ -765,6 +766,7 @@ fn paste_from_sta_source<F>(
 where
     F: FnOnce() -> anyhow::Result<IDataObject> + Send + 'static,
 {
+    crate::fileops::refuse_look_alike(dest)?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<StreamEvent>(STREAM_QUEUE);
     let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_QUEUE + 1);
     let stop = std::sync::Arc::new(AtomicBool::new(false));

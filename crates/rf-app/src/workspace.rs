@@ -8983,7 +8983,7 @@ impl Workspace {
                     }
                     let to = path.with_file_name(&name);
                     let case_only = name.to_lowercase() == old.to_lowercase();
-                    if !case_only && std::fs::symlink_metadata(&to).is_ok() {
+                    if !case_only && std::fs::symlink_metadata(rf_win::wide::exact(&to)).is_ok() {
                         return Err(t!("Bu adda bir öğe zaten var. Başka bir ad deneyin.").to_string());
                     }
                     let (from, me) = (path.clone(), me.clone());

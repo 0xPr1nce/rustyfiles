@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::fileops::Tracker;
+use crate::wide::exact;
 
 fn is_reparse(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -30,6 +31,7 @@ fn dir_attr(m: &std::fs::Metadata) -> bool {
 
 /// Removes a file, clearing the read-only attribute if that is what stops it.
 fn remove_file(p: &Path) -> std::io::Result<()> {
+    let p = &*exact(p);
     match std::fs::remove_file(p) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             let mut perm = std::fs::symlink_metadata(p)?.permissions();
@@ -47,6 +49,7 @@ fn remove_file(p: &Path) -> std::io::Result<()> {
 
 /// A folder entry: links / junctions to folders are removed with `remove_dir` (the link only).
 fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
+    let p = &*exact(p);
     std::fs::remove_dir(p).or_else(|e| {
         // a read-only folder can't be removed either
         let mut perm = std::fs::symlink_metadata(p)?.permissions();
@@ -73,14 +76,14 @@ fn walk(
         if tracker.stopped() {
             return Ok(());
         }
-        for e in std::fs::read_dir(&d)? {
+        for e in std::fs::read_dir(exact(&d))? {
             // A single folder may have thousands of files and no subfolders to check (#6814).
             if tracker.stopped() {
                 return Ok(());
             }
             let e = e?;
             let m = e.metadata()?;
-            let p = e.path();
+            let p = d.join(e.file_name());
             found(&d);
             if is_reparse(&m) {
                 if dir_attr(&m) { links.push(p) } else { files.push(p) }
@@ -167,7 +170,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
         if tracker.stopped() {
             return Ok(false);
         }
-        let m = match std::fs::symlink_metadata(p) {
+        let m = match std::fs::symlink_metadata(exact(p)) {
             Ok(m) => m,
             // with no shell to hand it to, an item that is already gone is simply done
             Err(e) if !shell_fallback && e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -250,7 +253,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     }
     report(None);
     // whatever is still there goes to the shell (it shows what is wrong, offers elevation)
-    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok() && !to_shell.contains(p)).cloned().collect();
+    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(exact(p)).is_ok() && !to_shell.contains(p)).cloned().collect();
     to_shell.extend(left);
     let mut ok = true;
     if !shell_fallback {
@@ -322,6 +325,24 @@ mod tests {
         assert!(!victim.exists() && !lone.exists());
         assert_eq!(std::fs::read(keep.join("önemli.txt")).unwrap(), b"dokunma");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Shift+Delete of `Studio Inc.` deleted the folder `Studio Inc` beside it, with everything in it.
+    #[test]
+    fn a_name_with_a_dot_or_a_space_at_its_end_is_deleted_and_not_the_one_beside_it() {
+        use crate::wide::twins::{Twins, content};
+        Twins::each("delete", |t| {
+            assert!(delete_permanent(&[t.picked.clone()], tracker(), 2).unwrap());
+            assert_eq!(content(&t.picked), "");
+        });
+        // (inside a folder that is deleted whole nothing is left behind either)
+        Twins::each("delete-in", |t| {
+            let whole = t.dir.join("whole");
+            std::fs::create_dir(&whole).unwrap();
+            crate::fileops::rename_no_replace(&t.picked, &whole.join("Studio Inc.")).unwrap();
+            assert!(delete_permanent(&[whole.clone()], tracker(), 2).unwrap());
+            assert!(!whole.exists());
+        });
     }
 
     #[test]

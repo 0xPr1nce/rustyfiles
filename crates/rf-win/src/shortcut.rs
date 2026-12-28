@@ -198,6 +198,7 @@ pub fn details(path: &Path) -> anyhow::Result<Details> {
 /// The target is only replaced when it changed and is not empty, so links to non-file-system items
 /// (whose target is an ID list) keep it.
 pub fn save(path: &Path, d: &Details) -> anyhow::Result<()> {
+    crate::fileops::refuse_look_alike(path)?;
     let (link, file) = load_link(path)?;
     unsafe {
         let mut buf = vec![0u16; 32768];

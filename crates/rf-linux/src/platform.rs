@@ -1977,6 +1977,9 @@ pub mod fileops {
     }
     /// (Windows only: there a name such as `nul` is a device's; here it is a file like any other)
     pub fn device_named(_p: &Path) -> bool { false }
+    /// (Windows only: here a name that ends with a dot or a space is a name like any other)
+    pub fn refuse_look_alike(_p: &Path) -> anyhow::Result<()> { Ok(()) }
+    pub fn rename_back(path: &Path, new_name: &str) -> anyhow::Result<bool> { rename(path, new_name) }
     /// Gives `path` the name `new_name` in its own folder, as Windows' rename does without a shell window: an item that already
     /// has the name is not replaced (the app asks before; on Linux a change of case only is another name), and a name that would
     /// put the item into another folder is refused. Renaming in a folder, Undo of a rename and the desktop's rename all come here.
@@ -6557,6 +6560,9 @@ pub mod wide {
         String::from_utf16_lossy(&buf[..end])
     }
     pub fn long_path(p: &Path) -> Vec<u16> { wide(p) }
+    /// Every path names its own item here.
+    pub fn exact(path: &Path) -> std::borrow::Cow<'_, Path> { path.into() }
+    pub fn typed_folder(path: &Path) -> std::path::PathBuf { path.to_path_buf() }
     pub fn shell_name<S: AsRef<OsStr>>(s: S) -> Vec<u16> { wide(s) }
 }
 

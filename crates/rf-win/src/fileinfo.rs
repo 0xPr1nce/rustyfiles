@@ -12,7 +12,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_FRIENDLYDOCNAME, AssocQueryStringW};
 use windows::core::{PCWSTR, PWSTR, w};
 
-use crate::wide::{from_wide, wide};
+use crate::wide::{exact, from_wide, wide};
 
 #[derive(Debug, Clone, Default)]
 pub struct Info {
@@ -80,7 +80,7 @@ pub fn info(path: &Path) -> std::io::Result<Info> {
 
 /// [`info`] without the default app's and the type's names: about 2 ms each, and totals show neither.
 pub fn info_for_totals(path: &Path) -> std::io::Result<Info> {
-    let m = std::fs::metadata(path)?;
+    let m = std::fs::metadata(exact(path))?;
     let is_dir = m.is_dir();
     Ok(Info {
         is_dir,
@@ -110,7 +110,7 @@ pub fn held_bytes(path: &Path) -> Option<u64> {
     if crate::netprobe::on_router_share(path) {
         return None;
     }
-    let w = wide(path);
+    let w = wide(&*exact(path));
     let mut high = 0u32;
     let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&mut high)) };
     if low == INVALID_FILE_SIZE && unsafe { windows::Win32::Foundation::GetLastError() }.0 != 0 {
@@ -154,7 +154,7 @@ fn assoc_string(path: &Path, what: ASSOCSTR, verb: PCWSTR) -> Option<String> {
 }
 
 fn zone_stream(path: &Path) -> std::ffi::OsString {
-    let mut s = path.as_os_str().to_owned();
+    let mut s = exact(path).as_os_str().to_owned();
     s.push(":Zone.Identifier");
     s
 }
@@ -223,6 +223,7 @@ pub fn unblock(path: &Path) -> std::io::Result<()> {
 
 /// Sets / clears read-only and hidden, keeping the other attribute bits.
 pub fn set_flags(path: &Path, readonly: Option<bool>, hidden: Option<bool>) -> std::io::Result<()> {
+    let path = &*exact(path);
     let cur = std::fs::metadata(path)?.file_attributes();
     let mut a = cur;
     let mut put = |bit: u32, on: Option<bool>| match on {
@@ -261,6 +262,7 @@ pub fn set_attrs(path: &Path, set: u32, clear: u32) -> std::io::Result<()> {
 
 /// Like `set_attrs`; true when the attributes actually changed.
 fn set_attrs_changed(path: &Path, set: u32, clear: u32) -> std::io::Result<bool> {
+    let path = &*exact(path);
     let cur = std::fs::symlink_metadata(path)?.file_attributes();
     let a = (cur & !(clear & SETTABLE)) | (set & SETTABLE);
     if a == cur {
@@ -277,6 +279,7 @@ fn set_attrs_changed(path: &Path, set: u32, clear: u32) -> std::io::Result<bool>
 /// not entered). Returns how many items changed; the first error stops. `cancel` is polled per item and ends
 /// the walk early with what was done so far.
 pub fn set_attrs_tree(dir: &Path, set: u32, clear: u32, cancel: &dyn Fn() -> bool) -> std::io::Result<usize> {
+    let dir = &*exact(dir);
     let mut changed = 0usize;
     if cancel() {
         return Ok(0);
@@ -289,7 +292,7 @@ pub fn set_attrs_tree(dir: &Path, set: u32, clear: u32, cancel: &dyn Fn() -> boo
     }
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d)? {
+        for e in std::fs::read_dir(exact(&d))? {
             if cancel() {
                 return Ok(changed);
             }
@@ -297,7 +300,7 @@ pub fn set_attrs_tree(dir: &Path, set: u32, clear: u32, cancel: &dyn Fn() -> boo
             if set_attrs_changed(&p, set, clear)? {
                 changed += 1;
             }
-            let m = std::fs::symlink_metadata(&p)?;
+            let m = std::fs::symlink_metadata(exact(&p))?;
             if m.is_dir() && m.file_attributes() & REPARSE_POINT == 0 {
                 stack.push(p);
             }
@@ -311,7 +314,7 @@ pub fn set_attrs_tree(dir: &Path, set: u32, clear: u32, cancel: &dyn Fn() -> boo
 pub fn set_compressed(path: &Path, on: bool) -> std::io::Result<()> {
     use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::System::Ioctl::FSCTL_SET_COMPRESSION;
-    let w = wide(path);
+    let w = wide(&*exact(path));
     let h = unsafe {
         CreateFileW(
             PCWSTR(w.as_ptr()),
@@ -333,7 +336,7 @@ pub fn set_compressed(path: &Path, on: bool) -> std::io::Result<()> {
 
 /// EFS encryption on or off (EncryptFileW / DecryptFileW).
 pub fn set_encrypted(path: &Path, on: bool) -> std::io::Result<()> {
-    let w = wide(path);
+    let w = wide(&*exact(path));
     if on {
         unsafe { EncryptFileW(PCWSTR(w.as_ptr())) }.map_err(os_err)
     } else {

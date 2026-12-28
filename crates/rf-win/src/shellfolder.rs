@@ -84,6 +84,7 @@ fn filetime_ms(ft: FILETIME) -> i64 {
 /// An item that was listed before is found by the ID list kept for it (see [`ID_LISTS`]) before any walk.
 pub(crate) fn bind(parsing: &str) -> anyhow::Result<IShellItem> {
     ensure_com();
+    crate::fileops::refuse_look_alike(std::path::Path::new(parsing))?;
     let target = parsing.trim();
     match by_name(target) {
         Ok(item) => Ok(item),
@@ -496,6 +497,7 @@ fn folder_and_name(parsing: &str) -> Option<(&str, &str)> {
 /// incorrect (0x80070057)": the copy and the menu asked the shell by the name only, which issue 49 found the portable-device folder
 /// refuses). The caller frees it with `CoTaskMemFree`.
 pub(crate) fn id_list(parsing: &str) -> anyhow::Result<*mut ITEMIDLIST> {
+    crate::fileops::refuse_look_alike(std::path::Path::new(parsing))?;
     ensure_com();
     let w = crate::wide::shell_name(parsing.trim());
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
