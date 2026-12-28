@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
       keep_emoji_open:
-        description: "Patch 2: Keep Emoji panel open after pressing Enter"
+        description: "Patch 2: Super Emoji Panel (Stay Open + Hold Enter + Smart Backspace)"
         type: boolean
         default: true
       unicode_emoji_typing:
@@ -17,6 +17,10 @@ on:
         default: true
       persistent_clipboard_50mb:
         description: "Patch 4: Save Clipboard History to disk (50 MB max, survives restart)"
+        type: boolean
+        default: true
+      disable_auto_update:
+        description: "Patch 5: Disable automatic updates (manual update only)"
         type: boolean
         default: true
 
@@ -41,15 +45,41 @@ jobs:
           if ($c -eq $orig) { throw "Patch 1 failed: quick_search.rs changed upstream" }
           Set-Content $f $c -NoNewline -Encoding UTF8
 
-      - name: "Patch 2: Keep Emoji Panel Open on Enter"
+      - name: "Patch 2: Super Emoji Panel (Stay Open + Hold Enter + Smart Backspace)"
         if: ${{ inputs.keep_emoji_open }}
         shell: pwsh
         run: |
           $h = "crates/rf-app/src/emoji_panel/host.rs"
           $orig = Get-Content $h -Raw
-          $hc = $orig -replace '(let \(target, owner\) = \(s\.target, cx\.global::<Popup>\(\)\.hwnd\);\s*)dismiss\(generation, cx\);', '$1if matches!(choice, Choice::Clipboard(_)) { dismiss(generation, cx); }'
-          if ($hc -eq $orig) { throw "Patch 2 failed: emoji_panel/host.rs changed upstream" }
+          $hc = $orig -replace '!stay_open \|\| !matches!\(choice, Choice::Text\(\.\.\)\)', '!matches!(choice, Choice::Text(..))'
+          if ($hc -eq $orig) { throw "Patch 2a failed: emoji_panel/host.rs changed upstream" }
           Set-Content $h $hc -NoNewline -Encoding UTF8
+
+          $q = "crates/rf-win/src/winkey/queue.rs"
+          $orig = Get-Content $q -Raw
+          $qc = $orig -replace 'ClipKey::Enter \| ', ''
+          if ($qc -eq $orig) { throw "Patch 2b failed: winkey/queue.rs changed upstream" }
+          Set-Content $q $qc -NoNewline -Encoding UTF8
+
+          $p = "crates/rf-win/src/cliphist/paste.rs"
+          $bsFn = @(
+            ""
+            "pub fn send_backspace() {"
+            "    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_BACK};"
+            "    let inputs = ["
+            "        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_BACK, wScan: 0, dwFlags: Default::default(), time: 0, dwExtraInfo: 0 } } },"
+            "        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_BACK, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 } } },"
+            "    ];"
+            "    unsafe { let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32); }"
+            "}"
+          ) -join "`n"
+          Add-Content $p $bsFn -Encoding UTF8
+
+          $v = "crates/rf-app/src/emoji_panel/view.rs"
+          $orig = Get-Content $v -Raw
+          $vc = $orig -replace '(if c\.query\.backspace\(false\) \{\s*self\.edited\(cx\);\s*\})', "`$1 else { rf_win::cliphist::paste::send_backspace(); }"
+          if ($vc -eq $orig) { throw "Patch 2c failed: emoji_panel/view.rs changed upstream" }
+          Set-Content $v $vc -NoNewline -Encoding UTF8
 
       - name: "Patch 3: Direct Unicode Emoji Typing (Preserve Ctrl+V)"
         if: ${{ inputs.unicode_emoji_typing }}
@@ -69,8 +99,11 @@ jobs:
           $s = "crates/rf-core/src/cliphist/store.rs"
           $orig = Get-Content $s -Raw
           $sc = $orig
-          $sc = $sc -replace 'Limits \{ max_entries: 50, max_total_bytes: 8 << 20, max_text_bytes: 1 << 20, max_image_bytes: 4 << 20 \}', 'Limits { max_entries: 250, max_total_bytes: 50 << 20, max_text_bytes: 2 << 20, max_image_bytes: 25 << 20 }'
-          $sc = $sc -replace 'Store \{ list: VecDeque::new\(\), next_id: 1, limits, total: 0 \}', 'let mut s = Store { list: VecDeque::new(), next_id: 1, limits, total: 0 }; s.load_disk(); s'
+          $sc = $sc -replace 'max_entries:\s*50,', 'max_entries: 250,'
+          $sc = $sc -replace 'max_total_bytes:\s*8 << 20,', 'max_total_bytes: 50 << 20,'
+          $sc = $sc -replace 'max_text_bytes:\s*1 << 20,', 'max_text_bytes: 2 << 20,'
+          $sc = $sc -replace 'max_image_bytes:\s*4 << 20,', 'max_image_bytes: 25 << 20,'
+          $sc = $sc -replace '(Store \{\s*list:\s*VecDeque::new\(\),[^}]+\})', 'let mut s = $1; s.load_disk(); s'
           $sc = $sc -replace 'self\.list\.push_front\(e\);', 'self.list.push_front(e); self.save_disk();'
           $sc = $sc -replace 'self\.list\.push_front\(Entry \{ id, kept, pinned: false, at_ms: now_ms \}\);', 'self.list.push_front(Entry { id, kept, pinned: false, at_ms: now_ms }); self.save_disk();'
           $sc = $sc -replace '(gone\.kept\.wipe\(\);\s*)true', '$1self.save_disk(); true'
@@ -206,6 +239,16 @@ jobs:
           $sc = $sc + $diskCode
           if ($sc -eq $orig) { throw "Patch 4 failed: cliphist/store.rs changed upstream" }
           Set-Content $s $sc -NoNewline -Encoding UTF8
+
+      - name: "Patch 5: Disable Auto-Update (Manual Only)"
+        if: ${{ inputs.disable_auto_update }}
+        shell: pwsh
+        run: |
+          $s = "crates/rf-settings/src/lib.rs"
+          $orig = Get-Content $s -Raw
+          $c = $orig -replace 'auto_update:\s*true,', 'auto_update: false,'
+          if ($c -eq $orig) { throw "Patch 5 failed: rf-settings/src/lib.rs changed upstream" }
+          Set-Content $s $c -NoNewline -Encoding UTF8
 
       - name: Build rustyfiles.exe
         run: cargo build --profile fast -p rf-app --bin rustyfiles
