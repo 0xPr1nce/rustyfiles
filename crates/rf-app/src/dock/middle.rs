@@ -2745,6 +2745,7 @@ impl Render for MiddleIsland {
             .text_color(pal.text().hsla())
             .children(fill)
             .children(snow)
+            .child(super::drop_hint::end_lost_drag())
             // where an icon in the hand can go: outlined while it is held, lit under the pointer (nothing at rest: `drop_hint.rs`)
             .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some([glass_x, glass_y, glass_w, glass_down]), u(radius()), false))
             .child(

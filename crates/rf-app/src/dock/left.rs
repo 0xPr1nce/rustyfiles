@@ -1323,6 +1323,7 @@ impl Render for LeftIsland {
         (if merged { div().size_full() } else { super::host::island_box(pal, fallback, k, line).children(snow) })
             .relative()
             .children(hint)
+            .child(super::drop_hint::end_lost_drag())
             // (flush on the bar's line the fill is a child of the box, `host::island_box`, and lies over the box's own highlight for
             // files held over the island, below: the same highlight over that fill)
             .when(!merged && line.is_some(), |d| d.child(div().absolute().inset_0().drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).rounded(px(rf_win::dock::layout::radius() * k)))))
